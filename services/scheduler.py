@@ -18,7 +18,7 @@ from flows.base import Flow
 from flows.new_booking import NewBookingFlow
 from flows.reschedule import RescheduleFlow
 from services.approval import ApprovalQueue
-from services.ricette import parse_ricette
+from services.ricette import apri_tab_ricette, parse_ricette
 from services.telegram_bot import TelegramBot
 from state.store import Store
 
@@ -147,15 +147,20 @@ class Controller:
             try:
                 el = driver.find_element(By.CSS_SELECTOR, "a[ng-click*='clickGestisciAppuntamenti']")
                 driver.execute_script("arguments[0].click();", el)
-                time.sleep(4)
+                time.sleep(3)
             except Exception as e:  # noqa: BLE001
                 log.warning("get_appuntamenti: click Gestisci: %s", e)
-            # Close optional info modal
+            # Close optional info modal and switch to 'I miei appuntamenti' tab
             try:
-                driver.execute_script("var b=document.querySelector('button[ng-click*=messaggiCtrl]');if(b)b.click();")
+                driver.execute_script(
+                    "var b=document.querySelector('button[ng-click*=messaggiCtrl]');if(b)b.click();"
+                    "var tab=document.querySelector(\"a[ng-click*='typeTabAppuntamenti']\")||"
+                    "document.querySelector(\"a[aria_controls='i_tuoi_appuntamenti']\");"
+                    "if(tab&&tab.parentElement&&!tab.parentElement.classList.contains('active'))tab.click();"
+                )
             except Exception:  # noqa: BLE001
                 pass
-            time.sleep(2)
+            time.sleep(3)
             self._dump_pagina_per_debug("appuntamenti", driver)
             html = driver.page_source
 
@@ -400,37 +405,31 @@ class Controller:
                 lock.release()
 
     def get_ricette(self) -> list | None:
-        """Read Prescriptions page and return classified cards.
+        """Read Prescriptions tab in PrenotaOnline and return classified cards.
 
-        Shows active/bookable prescriptions and booked pending prescriptions,
+        Shows active/bookable prescriptions and non-automatable prescriptions,
         or None if login fails.
         """
-        import time
-        from selenium.webdriver.common.by import By
         if not self.assicura_sessione_attiva():
             return None
         lock = getattr(self, "_browser_lock", None) or threading.RLock()
         lock.acquire()
         try:
             driver = self.browser.start()
-            # ALWAYS navigate to Prescriptions page
-            driver.get(selectors.RICETTE["url"])
-            time.sleep(4)
-            if not self.sess.is_autenticato(driver):
-                log.warning("get_ricette: sessione non valida o reindirizzata al login")
+            ok = apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato)
+            if not ok:
+                log.warning("get_ricette: sessione non valida o reindirizzata al login, tento re-login")
                 self.sess.session_valid = False
-                return None
-            # Remove filters: reveals ALL prescriptions
+                if not self.assicura_sessione_attiva(force_login=True):
+                    return None
+                driver = self.browser.start()
+                if not apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato):
+                    log.warning("get_ricette: sessione ancora non valida dopo re-login")
+                    self.sess.session_valid = False
+                    return None
             try:
-                driver.execute_script(
-                    "var l=document.getElementById('eliminaFiltriLink');"
-                    "if(l){l.click();return true}return false;", )
-                # Fallback: call JS function if link is not found by ID
-                driver.execute_script("try{eliminaFiltri()}catch(e){}")
-                time.sleep(3)
-            except Exception as e:  # noqa: BLE001
-                log.warning("elimina filtri ricette: %s", e)
-            try:
+                from pathlib import Path
+                Path("data/study").mkdir(parents=True, exist_ok=True)
                 with open("data/study/ricette_live.html", "w", encoding="utf-8") as f:
                     f.write(driver.page_source)
             except Exception:  # noqa: BLE001
@@ -998,7 +997,7 @@ class Controller:
                     continue
             try:
                 if self.browser.driver is not None and self.sess.session_valid:
-                    ok = self.sess.keep_alive(self.browser.driver, selectors.LOGIN_SPID["url_accedi"])
+                    ok = self.sess.keep_alive(self.browser.driver, selectors.RICETTE["url"])
                     if not ok:
                         log.warning("Keep-alive fallito: marco sessione come non valida")
                         self.sess.session_valid = False

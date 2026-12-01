@@ -34,6 +34,7 @@ from flows.base import Flow
 from services.appuntamento import parse_conferma, parse_successo
 from services.calendar import write_ics
 from services.matcher import Slot
+from services.ricette import apri_tab_ricette
 
 log = logging.getLogger(__name__)
 
@@ -99,12 +100,18 @@ class NewBookingFlow(Flow):
         returns None WITHOUT raising (angular.element(null) throws
         'Cannot read properties of undefined (reading triggerHandler)').
         """
-        import json
         try:
             return self.driver.execute_script(
-                "var el=document.getElementById('%s');if(!el)return null;var s=angular.element(el);"
-                "s.val(%s).triggerHandler('input').triggerHandler('change');"
-                "return el.value;" % (element_id, json.dumps(value)))
+                "var el=document.getElementById(arguments[0]);"
+                "if(!el)return null;"
+                "var s=angular.element(el);"
+                "s.val(arguments[1]);"
+                "s.triggerHandler('input');"
+                "s.triggerHandler('change');"
+                "return el.value;",
+                element_id,
+                value,
+            )
         except Exception as e:  # noqa: BLE001
             log.warning("_set_ng(%s): %s", element_id, e)
             return None
@@ -138,124 +145,128 @@ class NewBookingFlow(Flow):
         except Exception as e:  # noqa: BLE001
             log.warning("pulizia tab: %s", e)
 
+    def _vai_a_lista_ricette(self) -> bool:
+        """Navigate to PrenotaOnline 'Gestisci Prenotazioni' -> 'Le mie ricette'."""
+        return apri_tab_ricette(
+            self.driver,
+            is_auth_fn=lambda _drv: self._is_autenticato(),
+            load_more=True,
+        )
+
     def _applica_filtro_specialistiche(self):
-        """Apply 'Specialistiche' + 'Prescritte' filters to show specialist visits.
-        The Prescriptions page defaults to showing medications; submitting filter is required.
-        """
+        """Ensure 'Le mie ricette' -> 'Tutte' filter is active (with legacy fallback)."""
         d = self.driver
         try:
             res = d.execute_script(
+                "var fil=document.getElementById('tuttericette');"
+                "if(fil){if(!fil.checked)fil.click();return 'tutte_checked';}"
                 "var s=document.querySelector('#specialisticheID');if(s)s.checked=true;"
                 "var p=document.querySelector('#prescritteID');if(p)p.checked=true;"
                 "var p2=document.querySelector('#accettatePrenotateID');if(p2)p2.checked=true;"
                 "var f=document.querySelector('#formFilterPrescrizioni');"
-                "if(f){f.submit();return 'submitted'}else{return 'noform'}")
-            log.info("filtro specialistiche: %s", res)
-            time.sleep(3)
+                "if(f){f.submit();return 'submitted'}return 'noform';"
+            )
+            log.info("filtro ricette: %s", res)
+            if res == "submitted":
+                time.sleep(3)
         except Exception as e:  # noqa: BLE001
-            log.warning("filtro specialistiche: %s", e)
+            log.warning("filtro ricette: %s", e)
+
+    _JS_CLICK_RICETTA = """
+        var mode = arguments[0], query = arguments[1];
+        var clean = function(s) { return String(s || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase(); };
+        var btns = Array.from(document.querySelectorAll(
+            "ul.lista-ricette > li button[ng-click*='prenotaAppuntamento'], a.cambia-visibilita[href*=prenotaonline]"
+        ));
+        var target = btns.find(function(b) {
+            var c = b.closest('li') || b.closest('.prescrizioni-row') || b.parentElement;
+            if (!c) return false;
+            if (mode === 'nre') {
+                var cid = clean(c.getAttribute('id'));
+                if (cid && cid === query) return true;
+                var codSpan = c.querySelector('#codiceRicetta');
+                if (codSpan && clean(codSpan.textContent) === query) return true;
+                return clean(c.textContent).indexOf(query) > -1;
+            }
+            var txt = (c.textContent || '').toLowerCase();
+            if (mode === 'exact') return txt.indexOf(query) > -1;
+            if (mode === 'keywords') return query.some(function(w) { return txt.indexOf(w) > -1; });
+            return false;
+        });
+        if (!target) return false;
+        target.scrollIntoView({block: 'center'});
+        target.click();
+        return true;
+    """
 
     def _apri_ricetta_e_prenota(self) -> bool:
-        """From Prescriptions tab, click 'Prenota' on the card matching the prescription.
+        """Open PrenotaOnline 'Le mie ricette' and click 'Prenota' on matching card.
 
-        Returns True if we are on the ready prenotaonline tab (Dove/Quando).
+        Returns True if we clicked 'Prenota' and are ready for modals / Dove-Quando.
         """
         d = self.driver
-        # Ensure we are on the Prescriptions page
-        if "/web/areaprivata/ricette" not in d.current_url:
-            d.get(selectors.RICETTE["url"])
-            time.sleep(3)
-        # Apply specialist filter to make visits visible
+        if not self._vai_a_lista_ricette():
+            return False
         self._applica_filtro_specialistiche()
+
         # 1) Deterministic match by normalized NRE (ignores dashes, spaces, case)
         done = False
         if self._nre:
-            import re as _re
-            nre_clean = _re.sub(r"[^a-zA-Z0-9]", "", self._nre).lower()
-            done = d.execute_script(
-                "var clean = function(s) { return String(s || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase(); };"
-                "var q = arguments[0];"
-                "var links = Array.from(document.querySelectorAll('a.cambia-visibilita[href*=prenotaonline]'));"
-                "var a = links.find(function(l) {"
-                "    var c = l.closest('.prescrizioni-row');"
-                "    if (!c) return false;"
-                "    var cid = clean(c.getAttribute('id'));"
-                "    if (cid && cid === q) return true;"
-                "    var codSpan = c.querySelector('#codiceRicetta');"
-                "    if (codSpan && clean(codSpan.textContent) === q) return true;"
-                "    return clean(c.textContent).indexOf(q) > -1;"
-                "});"
-                "if (!a) return false; a.click(); return true;",
-                nre_clean)
+            nre_clean = re.sub(r"[^a-zA-Z0-9]", "", self._nre).lower()
+            done = bool(d.execute_script(self._JS_CLICK_RICETTA, "nre", nre_clean))
             if done:
                 log.info("[%s] Ricetta aperta tramite NRE normalizzato (%s)", self.mid, self._nre)
 
         # 2) Match by service description text (exact and case-insensitive)
         if not done and self._ricetta:
-            done = d.execute_script(
-                "var q = String(arguments[0]).toLowerCase();"
-                "var links = Array.from(document.querySelectorAll('a.cambia-visibilita[href*=prenotaonline]'));"
-                "var a = links.find(function(l) {"
-                "    var c = l.closest('.prescrizioni-row') || l.parentElement;"
-                "    return c && c.textContent.toLowerCase().indexOf(q) > -1;"
-                "});"
-                "if (!a) return false; a.click(); return true;",
-                self._ricetta)
+            done = bool(d.execute_script(self._JS_CLICK_RICETTA, "exact", str(self._ricetta).lower()))
 
         # 3) Match by significant keywords of the service
         if not done and self._ricetta:
-            import re as _re
-            parole = [w.lower() for w in _re.findall(r"\b[a-zA-Z]{4,}\b", self._ricetta)
+            parole = [w.lower() for w in re.findall(r"\b[a-zA-Z]{4,}\b", self._ricetta)
                       if w.lower() not in ("senza", "con", "della", "delle", "degli", "visita", "prima")]
             if parole:
-                done = d.execute_script(
-                    "var words = arguments[0];"
-                    "var links = Array.from(document.querySelectorAll('a.cambia-visibilita[href*=prenotaonline]'));"
-                    "var a = links.find(function(l) {"
-                    "    var c = l.closest('.prescrizioni-row') || l.parentElement;"
-                    "    if (!c) return false; var txt = c.textContent.toLowerCase();"
-                    "    return words.some(function(w) { return txt.indexOf(w) > -1; });"
-                    "});"
-                    "if (!a) return false; a.click(); return true;",
-                    parole)
+                done = bool(d.execute_script(self._JS_CLICK_RICETTA, "keywords", parole))
                 if done:
                     log.info("[%s] Ricetta aperta tramite parole chiave (%s)", self.mid, parole)
+
         if not done:
-            log.warning("ricetta '%s' non trovata sulla pagina Ricette", self._ricetta)
-            # Diagnostics: log available cards for debugging
+            log.warning("ricetta '%s' non trovata nella tab 'Le mie ricette'", self._ricetta)
             try:
                 cards = d.execute_script(
-                    "return Array.from(document.querySelectorAll('a.cambia-visibilita[href*=prenotaonline]'))"
-                    ".map(function(a){var c=a.closest('.prescrizioni-row');"
-                    "return (c?c.getAttribute('id'):'nocard')+' :: '+((c?c.textContent:'')||'').replace(/\\s+/g,' ').trim().slice(0,120)});")
+                    "return Array.from(document.querySelectorAll("
+                    "\"ul.lista-ricette > li button[ng-click*='prenotaAppuntamento'], a.cambia-visibilita[href*=prenotaonline]\""
+                    ")).map(function(b){var c=b.closest('li')||b.closest('.prescrizioni-row');"
+                    "return ((c?c.textContent:'')||'').replace(/\\s+/g,' ').trim().slice(0,120);});"
+                )
                 log.info("card prenotabili trovate (%d): %s", len(cards or []), (cards or [])[:8])
             except Exception as ex:  # noqa: BLE001
                 log.debug("diagnostica card: %s", ex)
             return False
-        # Booking opens in a new tab: close leftover tabs from previous cycle and switch to latest
+
+        # Wait for view/modal transition; close extra tabs if legacy link opened a new tab
         time.sleep(3)
         hs = list(d.window_handles or [])
-        ultima = hs[-1] if hs else d.current_window_handle
-        current = d.current_window_handle
-        for h in hs:  # Close ALL except the new one (avoids RAM accumulation)
-            if h == ultima:
-                continue
+        if len(hs) > 1:
+            ultima = hs[-1]
+            for h in hs:
+                if h == ultima:
+                    continue
+                try:
+                    d.switch_to.window(h)
+                    d.close()
+                except Exception:  # noqa: BLE001
+                    pass
             try:
-                d.switch_to.window(h)
-                d.close()
+                d.switch_to.window(ultima)
             except Exception:  # noqa: BLE001
-                pass
-        try:
-            d.switch_to.window(ultima)
-        except Exception:  # noqa: BLE001
-            d.switch_to.window(d.window_handles[-1])
+                d.switch_to.window(d.window_handles[-1])
         return True
 
     def _attiva_prenotazione(self) -> None:
-        """Click 'Prenota' (prenotaAppuntamento) + handle modals up to Dove/Quando."""
-        if not self._click_by(self.sel["btn_prenota_ricetta"], "prenotaAppuntamento"):
-            return
-        time.sleep(2)
+        """Click 'Prenota' (if intermediate view is shown) + handle modals up to Dove/Quando."""
+        if self._click_by(self.sel["btn_prenota_ricetta"], "prenotaAppuntamento"):
+            time.sleep(2)
         self._gestisci_modale_completa(no=True)
         time.sleep(1)
         self._chiudi_modale_info()

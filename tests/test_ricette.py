@@ -121,4 +121,178 @@ def test_ricette_sort_order_mixed_date_formats():
     assert res[2]["codice"] == "R_NODATE"
 
 
+def test_parse_ricette_prenotaonline_cards():
+    html = """
+    <ul class="lista-ricette">
+      <li ng-repeat="ricetta in listaRicetteAppuntamentiCtrl.ricette" class="ng-scope">
+        <div class="row">
+          <div class="col-md-8">
+            <div class="row">
+              <div class="ricetta-field-title"><span>Codice ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">0300A-4577571201</span></div>
+            </div>
+            <div class="row prestazione-field">
+              <div class="ricetta-field-title"><span>Prestazioni:</span></div>
+              <div class="ricetta-field-value"><span>
+                <ul class="prestazioni-list">
+                  <li style="display: list-item">VISITA ORTOPEDICO TRAUMATOLOGICA (CONTROLLO)</li>
+                  <li class="viewAll" style="display: none;">vedi tutte le 1 prestazioni &gt;&gt;</li>
+                  <li class="hideAll" style="display: none;">&lt;&lt; chiudi</li>
+                </ul>
+              </span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Data ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">04/06/2026</span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Quesito diagnostico:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">coxalgia dx</span></div>
+            </div>
+          </div>
+          <div class="col-md-4 azioni">
+            <!-- ngIf: ricettaCtrl.ricetta.isNonPrenotabile() && ricettaCtrl.ricetta.isEsameLaboratorio() -->
+            <button class="btn btn-primary" ng-click="ricettaCtrl.prenotaAppuntamento(ricettaCtrl.ricetta)">Prenota</button>
+          </div>
+        </div>
+      </li>
+      <!-- end ngRepeat: ricetta in listaRicetteAppuntamentiCtrl.ricette -->
+      <li ng-repeat="ricetta in listaRicetteAppuntamentiCtrl.ricette" class="ng-scope">
+        <div class="row">
+          <div class="col-md-8">
+            <div class="row">
+              <div class="ricetta-field-title"><span>Codice ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">0300A-4655591727</span></div>
+            </div>
+            <div class="row prestazione-field">
+              <div class="ricetta-field-title"><span>Prestazioni:</span></div>
+              <div class="ricetta-field-value"><span>
+                <ul class="prestazioni-list">
+                  <li style="display: list-item">ES.COLTURALE LIQUIDO SEMINALE</li>
+                </ul>
+              </span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Data ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">01/12/2026</span></div>
+            </div>
+          </div>
+          <div class="col-md-4 azioni">
+            <button class="btn btn-primary" ng-click="ricettaCtrl.prenotaLaboratorio(ricettaCtrl.ricetta)">Prenota</button>
+          </div>
+        </div>
+      </li>
+      <!-- end ngRepeat: ricetta in listaRicetteAppuntamentiCtrl.ricette -->
+    </ul>
+    """
+    ricette = parse_ricette(html)
+    assert len(ricette) == 2
+
+    # Sorted descending by date: 2026-12-01 (lab) first, then 2026-06-04 (specialist)
+    lab = ricette[0]
+    assert lab["codice"] == "0300A-4655591727"
+    assert lab["prestazioni"] == ["ES.COLTURALE LIQUIDO SEMINALE"]
+    assert lab["data_ricetta"] == "2026-12-01"
+    assert lab["categoria"] == "laboratorio"
+    assert lab["prenotabile"] is False
+    assert lab["automatizzabile"] is False
+
+    spec = ricette[1]
+    assert spec["codice"] == "0300A-4577571201"
+    assert spec["prestazioni"] == ["VISITA ORTOPEDICO TRAUMATOLOGICA (CONTROLLO)"]
+    assert spec["data_ricetta"] == "2026-06-04"
+    assert spec["quesito"] == "coxalgia dx"
+    assert spec["categoria"] == "specialistica"
+    assert spec["prenotabile"] is True
+    assert spec["automatizzabile"] is True
+
+
+def test_parse_ricette_prenotaonline_multiple_prestazioni_and_tampone():
+    html = """
+    <ul class="lista-ricette">
+      <li ng-repeat="ricetta in listaRicetteAppuntamentiCtrl.ricette" class="ng-scope">
+        <div class="row">
+          <div class="col-md-8">
+            <div class="row">
+              <div class="ricetta-field-title"><span>Codice ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">0300A-9999000011</span></div>
+            </div>
+            <div class="row prestazione-field">
+              <div class="ricetta-field-title"><span>Prestazioni:</span></div>
+              <div class="ricetta-field-value"><span>
+                <ul class="prestazioni-list">
+                  <li><span>VISITA FISIATRICA</span></li>
+                  <li><span>ELETTROMIOGRAFIA</span></li>
+                  <li class="viewAll">vedi tutte le 2 prestazioni &gt;&gt;</li>
+                  <li class="hideAll">&lt;&lt; chiudi</li>
+                </ul>
+              </span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Data ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">15/09/2026</span></div>
+            </div>
+          </div>
+          <div class="col-md-4 azioni">
+            <button ng-click="ricettaCtrl.prenotaAppuntamento(ricettaCtrl.ricetta)">Prenota</button>
+          </div>
+        </div>
+      </li>
+      <!-- end ngRepeat: ricetta in listaRicetteAppuntamentiCtrl.ricette -->
+      <li ng-repeat="ricetta in listaRicetteAppuntamentiCtrl.ricette" class="ng-scope">
+        <div class="row">
+          <div class="col-md-8">
+            <div class="row">
+              <div class="ricetta-field-title"><span>Codice ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">0300A-9999000022</span></div>
+            </div>
+            <div class="row prestazione-field">
+              <div class="ricetta-field-title"><span>Prestazioni:</span></div>
+              <div class="ricetta-field-value"><span>
+                <ul class="prestazioni-list">
+                  <li>TAMPONE MOLECOLARE</li>
+                </ul>
+              </span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Data ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">10/09/2026</span></div>
+            </div>
+          </div>
+          <div class="col-md-4 azioni">
+            <button ng-click="ricettaCtrl.prenotaTampone(ricettaCtrl.ricetta)">Prenota</button>
+          </div>
+        </div>
+      </li>
+      <!-- end ngRepeat: ricetta in listaRicetteAppuntamentiCtrl.ricette -->
+    </ul>
+    """
+    res = parse_ricette(html)
+    assert len(res) == 2
+    assert res[0]["prestazioni"] == ["VISITA FISIATRICA", "ELETTROMIOGRAFIA"]
+    assert res[0]["prenotabile"] is True
+    assert res[1]["stato"] == "Prescritta (Tampone)"
+    assert res[1]["prenotabile"] is False
+    assert res[1]["automatizzabile"] is False
+
+
+def test_apri_tab_ricette_redirect_and_success(monkeypatch):
+    from unittest.mock import MagicMock
+    from services.ricette import apri_tab_ricette
+
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+    # Case 1: Redirected to /public/homepage -> returns False
+    drv_bad = MagicMock()
+    drv_bad.current_url = "https://www.fascicolosanitario.regione.lombardia.it/public/homepage"
+    assert apri_tab_ricette(drv_bad, wait_timeout=1) is False
+
+    # Case 2: Authenticated on prenotaonline/riservata -> clicks Gestisci & returns True
+    drv_ok = MagicMock()
+    drv_ok.current_url = "https://www.fascicolosanitario.regione.lombardia.it/prenotaonline/riservata"
+    drv_ok.execute_script.side_effect = [True, None, "rows"]
+    assert apri_tab_ricette(drv_ok, wait_timeout=1, load_more=False) is True
+    assert drv_ok.execute_script.call_count >= 2
+
+
 

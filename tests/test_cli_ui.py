@@ -301,6 +301,35 @@ def test_commands_ricette(capsys):
     assert "VISITA FISIATRICA" in out
 
 
+def test_commands_ricette_with_parser_schema(capsys):
+    ui = CliUI()
+    mock_ctl = MagicMock()
+    mock_ctl.get_ricette.return_value = [
+        {
+            "codice": "0300A-4577571201",
+            "prestazioni": ["VISITA ORTOPEDICO TRAUMATOLOGICA (CONTROLLO)"],
+            "stato": "Prescritta",
+            "data_ricetta": "2026-06-04",
+            "prenotabile": True,
+        },
+        {
+            "codice": "0300A-4655591727",
+            "prestazioni": ["ES.COLTURALE LIQUIDO SEMINALE"],
+            "stato": "Prescritta (Laboratorio)",
+            "data_ricetta": "2026-12-01",
+            "prenotabile": False,
+        },
+    ]
+    ui.controller = mock_ctl
+
+    ui._dispatch_input("ricette")
+    out = capsys.readouterr().out
+    assert "VISITA ORTOPEDICO TRAUMATOLOGICA (CONTROLLO)" in out
+    assert "0300A-4577571201" in out
+    assert "ES.COLTURALE LIQUIDO SEMINALE" in out
+    assert "0300A-4655591727" in out
+
+
 def test_command_anticipa(monkeypatch, capsys):
     monkeypatch.setattr("services.deadline.get_now", lambda: datetime(2026, 11, 1, 10, 0))
     ui = CliUI()

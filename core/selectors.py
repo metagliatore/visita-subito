@@ -342,18 +342,24 @@ LOGIN_IDP_SIELTEID = {
         ],
         "field_accept": [("id", "accept")],
     },
-    "post_login_url": "https://www.fascicolosanitario.regione.lombardia.it/web/areaprivata/ricette",
+    "post_login_url": "https://www.fascicolosanitario.regione.lombardia.it/prenotaonline/riservata",
 }
 
 # ------------------------------------------------------------------
-# Prescriptions Page (/web/areaprivata/ricette) — list of bookable prescriptions
+# Prescriptions Page — PrenotaOnline SPA ('Gestisci Prenotazioni' -> 'Le mie ricette')
+# (Legacy /web/areaprivata/ricette now redirects to /public/homepage)
 # ------------------------------------------------------------------
 RICETTE = {
-    "url": "https://www.fascicolosanitario.regione.lombardia.it/web/areaprivata/ricette",
-    # Filter checkboxes
+    "url": "https://www.fascicolosanitario.regione.lombardia.it/prenotaonline/riservata",
+    "nav_gestisci": [("css", "a[ng-click*='clickGestisciAppuntamenti']"), ("css", "a[ng-click*='clickGestisci']")],
+    "tab_ricette": [("css", "a[ng-click*='typeTabRicette']"), ("css", "a[aria_controls='le_tue_richieste_di_prenotazione']")],
+    "filtro_tutte": [("id", "tuttericette")],
+    "lista_ricette_rows": [("css", "ul.lista-ricette > li")],
+    "btn_prenota": [("css", "button[ng-click*='prenotaAppuntamento']")],
+    "btn_load_more": [("css", "button[ng-click*='loadMoreRicette']")],
+    # Legacy fallbacks (kept for backwards compatibility)
     "filtro_specialistiche": [("id", "specialisticheID")],
     "filtro_prescritte": [("id", "prescritteID")],
-    # Each prescription card 'Prenota' links to prenotaonline with token hash
     "card_prenota": [("css", "a.cambia-visibilita[href*='prenotaonline']")],
 }
 

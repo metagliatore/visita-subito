@@ -618,7 +618,7 @@ def test_new_booking_flow_apri_ricetta_normalizes_nre():
     from flows.new_booking import NewBookingFlow
 
     driver_mock = MagicMock()
-    driver_mock.current_url = "https://www.fascicolosanitario.regione.lombardia.it/web/areaprivata/ricette"
+    driver_mock.current_url = "https://www.fascicolosanitario.regione.lombardia.it/prenotaonline/riservata"
     driver_mock.window_handles = ["w1"]
     driver_mock.current_window_handle = "w1"
     driver_mock.execute_script.return_value = True
@@ -627,16 +627,53 @@ def test_new_booking_flow_apri_ricetta_normalizes_nre():
         {"id": "new-1", "ricetta": "VISITA DERMATOLOGICA", "nre": "0300A-1112223334"},
         MagicMock(driver=driver_mock), MagicMock(), MagicMock(), MagicMock()
     )
+    flow._vai_a_lista_ricette = MagicMock(return_value=True)
     flow._applica_filtro_specialistiche = MagicMock()
 
     res = flow._apri_ricetta_e_prenota()
     assert res is True
+    flow._vai_a_lista_ricette.assert_called_once()
 
-    # Verify that the first execute_script passed clean NRE (without hyphen)
+    # Verify that the first execute_script passed mode='nre' and clean NRE (without hyphen)
     args = driver_mock.execute_script.call_args_list[0][0]
-    script_str, nre_arg = args[0], args[1]
+    script_str, mode_arg, nre_arg = args[0], args[1], args[2]
     assert "clean" in script_str
+    assert mode_arg == "nre"
     assert nre_arg == "0300a1112223334"
+
+
+def test_new_booking_flow_attiva_prenotazione_handles_direct_modal():
+    from flows.new_booking import NewBookingFlow
+
+    flow = NewBookingFlow(
+        {"id": "new-1", "ricetta": "VISITA ORTOPEDICA"},
+        MagicMock(), MagicMock(), MagicMock(), MagicMock()
+    )
+    flow._click_by = MagicMock(return_value=False)
+    flow._gestisci_modale_completa = MagicMock()
+    flow._chiudi_modale_info = MagicMock()
+
+    flow._attiva_prenotazione()
+    flow._gestisci_modale_completa.assert_called_once_with(no=True)
+    flow._chiudi_modale_info.assert_called_once()
+
+
+def test_new_booking_flow_set_ng_does_not_chain_trigger_handler():
+    from flows.new_booking import NewBookingFlow
+
+    driver_mock = MagicMock()
+    driver_mock.execute_script.return_value = "01/12/2026"
+    flow = NewBookingFlow(
+        {"id": "new-1", "ricetta": "VISITA ORTOPEDICA"},
+        MagicMock(driver=driver_mock), MagicMock(), MagicMock(), MagicMock()
+    )
+
+    res = flow._set_ng("quando", "01/12/2026")
+    assert res == "01/12/2026"
+    js_script = driver_mock.execute_script.call_args[0][0]
+    assert ".triggerHandler('input').triggerHandler('change')" not in js_script
+    assert driver_mock.execute_script.call_args[0][1] == "quando"
+    assert driver_mock.execute_script.call_args[0][2] == "01/12/2026"
 
 
 def test_reschedule_flow_poll_once_unblocks_done_or_pending_choice():
