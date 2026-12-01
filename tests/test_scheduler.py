@@ -674,6 +674,37 @@ def test_browser_screenshot_wrapper():
     assert b.screenshot("any.png") is False
 
 
+def test_get_appuntamenti_switches_to_appuntamenti_tab(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    ctrl = MagicMock()
+    ctrl._browser_lock = threading.RLock()
+    ctrl.assicura_sessione_attiva.return_value = True
+    ctrl.sess.is_autenticato.return_value = True
+
+    mock_driver = MagicMock()
+    mock_driver.page_source = """
+    <ul class="lista-appuntamenti">
+      <li app-unificato class="ng-scope">
+        <div class="appuntamento-prenotato-field-title"><span>Data e ora</span></div>
+        <div class="appuntamento-prenotato-field-value"><span>10/07/2027 - 09:15</span></div>
+        <div class="appuntamento-prenotato-field-title"><span>Azienda</span></div>
+        <div class="appuntamento-prenotato-field-value"><span>ASST FATEBENEFRATELLI SACCO</span></div>
+        <ul valori="appuntamentoUnificatoCtrl.prestazioni"><li>VISITA OCULISTICA</li></ul>
+        <ul valori="appuntamentoUnificatoCtrl.codici_prenotazione"><li>APP-998877</li></ul>
+      </li>
+    </ul>
+    """
+    ctrl.browser.start.return_value = mock_driver
+
+    res = Controller.get_appuntamenti(ctrl)
+    assert len(res) == 1
+    assert res[0]["codice"] == "APP-998877"
+    assert res[0]["prestazione"] == "VISITA OCULISTICA"
+    assert res[0]["data_ora"] == "10/07/2027 - 09:15"
+    scripts = [c[0][0] for c in mock_driver.execute_script.call_args_list if c[0]]
+    assert any("typeTabAppuntamenti" in s for s in scripts)
+
+
 
 
 

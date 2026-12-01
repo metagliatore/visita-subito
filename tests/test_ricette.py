@@ -121,4 +121,90 @@ def test_ricette_sort_order_mixed_date_formats():
     assert res[2]["codice"] == "R_NODATE"
 
 
+def test_parse_ricette_prenotaonline_cards():
+    html = """
+    <ul class="lista-ricette">
+      <li ng-repeat="ricetta in listaRicetteAppuntamentiCtrl.ricette" class="ng-scope">
+        <div class="row">
+          <div class="col-md-8">
+            <div class="row">
+              <div class="ricetta-field-title"><span>Codice ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">0300A-4577571201</span></div>
+            </div>
+            <div class="row prestazione-field">
+              <div class="ricetta-field-title"><span>Prestazioni:</span></div>
+              <div class="ricetta-field-value"><span>
+                <ul class="prestazioni-list">
+                  <li style="display: list-item">VISITA ORTOPEDICO TRAUMATOLOGICA (CONTROLLO)</li>
+                  <li class="viewAll" style="display: none;">vedi tutte le 1 prestazioni &gt;&gt;</li>
+                  <li class="hideAll" style="display: none;">&lt;&lt; chiudi</li>
+                </ul>
+              </span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Data ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">04/06/2026</span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Quesito diagnostico:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">coxalgia dx</span></div>
+            </div>
+          </div>
+          <div class="col-md-4 azioni">
+            <!-- ngIf: ricettaCtrl.ricetta.isNonPrenotabile() && ricettaCtrl.ricetta.isEsameLaboratorio() -->
+            <button class="btn btn-primary" ng-click="ricettaCtrl.prenotaAppuntamento(ricettaCtrl.ricetta)">Prenota</button>
+          </div>
+        </div>
+      </li>
+      <!-- end ngRepeat: ricetta in listaRicetteAppuntamentiCtrl.ricette -->
+      <li ng-repeat="ricetta in listaRicetteAppuntamentiCtrl.ricette" class="ng-scope">
+        <div class="row">
+          <div class="col-md-8">
+            <div class="row">
+              <div class="ricetta-field-title"><span>Codice ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">0300A-4655591727</span></div>
+            </div>
+            <div class="row prestazione-field">
+              <div class="ricetta-field-title"><span>Prestazioni:</span></div>
+              <div class="ricetta-field-value"><span>
+                <ul class="prestazioni-list">
+                  <li style="display: list-item">ES.COLTURALE LIQUIDO SEMINALE</li>
+                </ul>
+              </span></div>
+            </div>
+            <div class="row">
+              <div class="ricetta-field-title"><span>Data ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">01/12/2026</span></div>
+            </div>
+          </div>
+          <div class="col-md-4 azioni">
+            <button class="btn btn-primary" ng-click="ricettaCtrl.prenotaLaboratorio(ricettaCtrl.ricetta)">Prenota</button>
+          </div>
+        </div>
+      </li>
+      <!-- end ngRepeat: ricetta in listaRicetteAppuntamentiCtrl.ricette -->
+    </ul>
+    """
+    ricette = parse_ricette(html)
+    assert len(ricette) == 2
+
+    # Sorted descending by date: 2026-12-01 (lab) first, then 2026-06-04 (specialist)
+    lab = ricette[0]
+    assert lab["codice"] == "0300A-4655591727"
+    assert lab["prestazioni"] == ["ES.COLTURALE LIQUIDO SEMINALE"]
+    assert lab["data_ricetta"] == "2026-12-01"
+    assert lab["categoria"] == "laboratorio"
+    assert lab["prenotabile"] is False
+    assert lab["automatizzabile"] is False
+
+    spec = ricette[1]
+    assert spec["codice"] == "0300A-4577571201"
+    assert spec["prestazioni"] == ["VISITA ORTOPEDICO TRAUMATOLOGICA (CONTROLLO)"]
+    assert spec["data_ricetta"] == "2026-06-04"
+    assert spec["quesito"] == "coxalgia dx"
+    assert spec["categoria"] == "specialistica"
+    assert spec["prenotabile"] is True
+    assert spec["automatizzabile"] is True
+
+
 

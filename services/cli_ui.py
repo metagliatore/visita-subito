@@ -605,22 +605,31 @@ class CliUI:
         prenotabili = [r for r in ric if r.get("prenotabile")]
         prenotate = [r for r in ric if not r.get("prenotabile")]
 
+        def _ric_label(r: dict) -> str:
+            return r.get("prestazione") or ", ".join(r.get("prestazioni") or []) or "N/D"
+
+        def _ric_nre(r: dict) -> str:
+            return r.get("nre") or r.get("codice") or "n/d"
+
         print(f"\n📋 Ricette trovate nel portale ({len(ric)} totali):")
         if prenotabili:
             print("\n  🟢 PRENOTABILI (Nuove visite da prenotare):")
             for idx, r in enumerate(prenotabili, 1):
-                nre = r.get("nre", "n/d")
-                print(f"    [{idx}] {r.get('prestazione', 'N/D')}")
-                print(f"        NRE: {nre} | Data ricetta: {r.get('data_ricetta', 'n/d')}")
+                print(f"    [{idx}] {_ric_label(r)}")
+                print(f"        NRE: {_ric_nre(r)} | Data ricetta: {r.get('data_ricetta', 'n/d')}")
         else:
             print("\n  🟢 PRENOTABILI: Nessuna ricetta da prenotare.")
 
         if prenotate:
-            print("\n  🔵 GIÀ PRENOTATE (Con appuntamento futuro fissato):")
+            print("\n  🔵 GIÀ PRENOTATE / NON AUTOMATIZZABILI:")
             for idx, r in enumerate(prenotate, 1):
-                nre = r.get("nre", "n/d")
-                print(f"    [{idx}] {r.get('prestazione', 'N/D')}")
-                print(f"        NRE: {nre} | Data attuale: {r.get('data_attuale', 'n/d')}")
+                stato_info = (
+                    f"Data attuale: {r.get('data_attuale')}"
+                    if r.get("data_attuale")
+                    else f"Stato: {r.get('stato') or 'n/d'} | Data ricetta: {r.get('data_ricetta', 'n/d')}"
+                )
+                print(f"    [{idx}] {_ric_label(r)}")
+                print(f"        NRE: {_ric_nre(r)} | {stato_info}")
         print("")
         return ric
 
@@ -765,8 +774,8 @@ class CliUI:
                 print("Scelta non valida.")
                 return
             r = prenotabili[idx - 1]
-            desc = r.get("prestazione", "")
-            nre = r.get("nre", "")
+            desc = r.get("prestazione") or ", ".join(r.get("prestazioni") or [])
+            nre = r.get("nre") or r.get("codice") or ""
             data_ricetta = r.get("data_ricetta", "")
             tipo = "new"
             data_attuale = ""
