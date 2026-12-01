@@ -208,8 +208,10 @@ def _parse_prenotaonline_cards(html: str) -> list[dict]:
         prestazioni: list[str] = []
         m_prest = re.search(r'<ul[^>]*class=["\'][^"\']*prestazioni-list[^"\']*["\'][^>]*>(.*?)</ul>', content, re.I | re.S)
         if m_prest:
-            for lm in re.finditer(r'<li([^>]*)>([^<]+)</li>', m_prest.group(1), re.I):
-                attrs, raw_txt = lm.group(1), html_lib.unescape(lm.group(2)).strip()
+            for lm in re.finditer(r'<li([^>]*)>(.*?)</li>', m_prest.group(1), re.I | re.S):
+                attrs = lm.group(1)
+                raw_inner = re.sub(r"<[^>]+>", " ", lm.group(2))
+                raw_txt = html_lib.unescape(raw_inner).strip()
                 if not raw_txt or "viewAll" in attrs or "hideAll" in attrs:
                     continue
                 low = raw_txt.lower()
