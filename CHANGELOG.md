@@ -1,3 +1,9 @@
+## v0.5.1 (2026-12-01)
+
+### Fix
+
+- **portal**: adapt to the new FSE and PrenotaOnline portal version
+
 ## v0.5.0 (2026-11-21)
 
 ### Feat
