@@ -92,6 +92,16 @@ def reset_cache():
     clear_calendar_cache()
 
 
+def _patch_calendar_now(monkeypatch, frozen_dt: datetime) -> None:
+    """Freeze datetime.now() inside services.calendar_sync without external plugins."""
+    class _FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen_dt if tz is None else frozen_dt.replace(tzinfo=tz)
+
+    monkeypatch.setattr("services.calendar_sync.datetime", _FrozenDateTime)
+
+
 def test_unfold_ics():
     folded = "SUMMARY:Riunione molto lunga\r\n che continua qui\n\te ancora qui"
     unfolded = unfold_ics(folded)
@@ -266,6 +276,7 @@ def test_check_calendar_conflict_all_day_handling():
 
 
 def test_local_file_ics_fetch(tmp_path, monkeypatch):
+    _patch_calendar_now(monkeypatch, datetime(2026, 11, 2, 10, 0))
     test_ics = tmp_path / "test_calendar.ics"
     test_ics.write_text(SAMPLE_ICS, encoding="utf-8")
 
@@ -330,6 +341,7 @@ def test_flow_calendar_conflict_blocks_autobook_and_warns_in_manual(monkeypatch,
     )
 
     now = datetime(2026, 11, 2, 10, 0)
+    _patch_calendar_now(monkeypatch, now)
     with patch("services.deadline.get_now", return_value=now), \
          patch.object(flow, "execute") as mock_exec:
 
@@ -377,6 +389,7 @@ def test_flow_calendar_conflict_skip_mode_drops_slot(monkeypatch, tmp_path):
         extra={"provincia": "MI", "azienda": "Niguarda"},
     )
 
+    _patch_calendar_now(monkeypatch, datetime(2026, 11, 2, 10, 0))
     with patch.object(flow, "execute") as mock_exec:
         res = flow._gestisci_slot_trovato(slot_conflict)
         assert res == "skip_conflict"
@@ -418,6 +431,7 @@ def test_flow_calendar_no_conflict_allows_autobook(monkeypatch, tmp_path):
     )
 
     now = datetime(2026, 11, 2, 10, 0)
+    _patch_calendar_now(monkeypatch, now)
     with patch("services.deadline.get_now", return_value=now), \
          patch.object(flow, "execute") as mock_exec, \
          patch.object(flow, "_chiedi_post_prenotazione"):
@@ -689,8 +703,9 @@ def test_get_calendar_buffer_and_mode_and_ttl_fallbacks(monkeypatch):
     assert get_calendar_cache_ttl() == 600
 
 
-def test_get_calendar_events_multi_feed_cache_and_resilience(tmp_path):
+def test_get_calendar_events_multi_feed_cache_and_resilience(tmp_path, monkeypatch):
     clear_calendar_cache()
+    _patch_calendar_now(monkeypatch, datetime(2026, 11, 2, 10, 0))
 
     # Empty urls
     assert get_calendar_events(urls=[]) == []
@@ -839,6 +854,7 @@ def test_reschedule_flow_calendar_conflict_integration(monkeypatch, tmp_path):
     )
 
     now = datetime(2026, 11, 2, 10, 0)
+    _patch_calendar_now(monkeypatch, now)
     with patch("services.deadline.get_now", return_value=now), \
          patch.object(flow, "execute") as mock_exec:
 
