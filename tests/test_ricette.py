@@ -323,7 +323,11 @@ def test_parse_ricette_prenotaonline_dettaglio_link_download():
     """
     res = parse_ricette(html)
     assert len(res) == 1
-    assert res[0]["link_download"] == "prenotaonline:dettaglio:0300A-4577571201"
+    assert res[0]["link_download"] == (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/0300A4577571201"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    )
 
 
 

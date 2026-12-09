@@ -1887,13 +1887,17 @@ class TelegramBot:
         prest_1 = ", ".join((ricetta.get("prestazioni") or [])[:1])
         label = f"{self._esc(codice)} · {self._esc(prest_1)}" if prest_1 else self._esc(codice)
 
-        if link.startswith("prenotaonline:dettaglio:") or (
+        is_fse_dettaglio = (
+            link.startswith(("prenotaonline:dettaglio:", "fse:documenti:dettaglio:"))
+            or "/web/areaprivata/documenti/dettaglio/" in link
+        )
+        if is_fse_dettaglio or (
             self.controller
             and hasattr(self.controller, "download_ricetta")
             and not link.startswith(("http://", "https://", "javascript:"))
         ):
             try:
-                await q.edit_message_text("⬇️ Recupero il promemoria della ricetta dal portale...")
+                await q.edit_message_text("⬇️ Scarico il PDF ufficiale della ricetta dal Fascicolo Sanitario...")
                 file_path = await asyncio.to_thread(self.controller.download_ricetta, ricetta)
                 if file_path and Path(file_path).exists():
                     caption = f"📄 {label}"

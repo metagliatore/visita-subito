@@ -368,6 +368,28 @@ RICETTE = {
 }
 
 # ------------------------------------------------------------------
+# FSE Document Detail — Official PDF download (/web/areaprivata/documenti/dettaglio/:nre)
+# ------------------------------------------------------------------
+FSE_DOCUMENTI = {
+    "dettaglio_url_template": (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/{codice}"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    ),
+    "stampa_promemoria_api": "/api/consulta/stampa/promemoria",
+    "btn_scarica": [("css", "button.dettaglio-documento__link-download")],
+    "confirm_dialog": [("css", "app-documenti-download-confirm-dialog")],
+    "confirm_btn_scarica": [
+        (
+            "css",
+            "app-documenti-download-confirm-dialog "
+            ".documenti-download-confirm-dialog__actions "
+            "button:not(.documenti-download-confirm-dialog__cancel)",
+        )
+    ],
+}
+
+# ------------------------------------------------------------------
 # prenotaonline App — Single Page Application (area menu + availability list)
 # ------------------------------------------------------------------
 PRENOTAONLINE = {

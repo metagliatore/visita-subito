@@ -237,8 +237,16 @@ def _parse_prenotaonline_cards(html: str) -> list[dict]:
             prenotabile = False
             stato = "Non prenotabile"
 
+        from core import selectors
+
         rid = re.sub(r"[^A-Za-z0-9_\-]", "", cod) or f"ric_{idx}"
         cod_eff = cod or rid
+        cod_url = re.sub(r"[^A-Za-z0-9]", "", cod_eff)
+        fse_download_url = (
+            selectors.FSE_DOCUMENTI["dettaglio_url_template"].format(codice=cod_url)
+            if (cod and cod_url and (has_dettaglio or has_prenota_visita or has_prenota_lab or has_prenota_tampone))
+            else None
+        )
         out.append({
             "id": rid,
             "codice": cod_eff,
@@ -252,7 +260,7 @@ def _parse_prenotaonline_cards(html: str) -> list[dict]:
             "prenotabile": prenotabile,
             "automatizzabile": prenotabile and categoria == "specialistica",
             "link": "prenotaonline" if prenotabile else None,
-            "link_download": f"prenotaonline:dettaglio:{cod_eff}" if has_dettaglio else None,
+            "link_download": fse_download_url,
         })
     return out
 

@@ -740,7 +740,7 @@ def test_new_monitor_with_data_a_does_not_invent_data_attuale():
     assert "Range: da 10/12/2026 a 31/12/2026" in status
 
 
-def test_download_ricetta_extracts_blob_image_and_closes_modal(tmp_path, monkeypatch):
+def test_download_ricetta_fse_ui_captures_pdf_blob(tmp_path, monkeypatch):
     import base64
     monkeypatch.setattr("time.sleep", lambda _s: None)
 
@@ -749,30 +749,69 @@ def test_download_ricetta_extracts_blob_image_and_closes_modal(tmp_path, monkeyp
     ctrl.assicura_sessione_attiva.return_value = True
 
     mock_driver = MagicMock()
-    # 1) click Dettaglio -> True, 2) wait loop -> "ok", 3) finally close modal -> None
-    mock_driver.execute_script.side_effect = [True, "ok", None]
-    fake_jpg = b"\xff\xd8\xff\xe0FAKE_JPEG_DATA"
-    mock_driver.execute_async_script.return_value = "data:image/jpeg;base64," + base64.b64encode(fake_jpg).decode("ascii")
-    ctrl._open_ricette_tab_with_relogin.return_value = mock_driver
+    mock_driver.current_url = (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/0300A4577571201"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    )
+    fake_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
+    b64_pdf = "data:application/pdf;base64," + base64.b64encode(fake_pdf).decode("ascii")
+    # 1) wait UI ready -> "ready", 2) hook + click Scarica -> True, 3) confirm modal -> True, 4) captured blob -> b64_pdf
+    mock_driver.execute_script.side_effect = ["ready", True, True, b64_pdf]
+    ctrl.browser.start.return_value = mock_driver
 
     ric = {
         "codice": "0300A-4577571201",
         "prestazioni": ["VISITA ORTOPEDICA"],
-        "link_download": "prenotaonline:dettaglio:0300A-4577571201",
+        "link_download": mock_driver.current_url,
     }
     out = Controller.download_ricetta(ctrl, ric, out_dir=str(tmp_path))
     assert out is not None
     assert out.exists()
-    assert out.suffix == ".jpg"
-    assert out.read_bytes() == fake_jpg
-    # Verify selector ignores spinner loader.gif by requiring img.img-responsive + blob/data src
-    wait_js = mock_driver.execute_script.call_args_list[1][0][0]
-    assert "img.img-responsive[src]" in wait_js
-    assert "blob:|data:image" in wait_js
-    fetch_js = mock_driver.execute_async_script.call_args[0][0]
-    assert "img.img-responsive[src]" in fetch_js
-    # Modal close script was invoked in finally
-    assert mock_driver.execute_script.call_count == 3
+    assert out.suffix == ".pdf"
+    assert out.read_bytes() == fake_pdf
+    mock_driver.get.assert_called_once_with(mock_driver.current_url)
+    # Confirm modal primary button selector is invoked
+    confirm_js = mock_driver.execute_script.call_args_list[2][0][0]
+    assert "app-documenti-download-confirm-dialog" in confirm_js
+
+
+def test_download_ricetta_fse_falls_back_to_stampa_promemoria_api(tmp_path, monkeypatch):
+    import base64
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+    ctrl = MagicMock()
+    ctrl._browser_lock = threading.RLock()
+    ctrl.assicura_sessione_attiva.return_value = True
+
+    mock_driver = MagicMock()
+    mock_driver.current_url = (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/0300A4656584026"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    )
+    # UI reports unavailable ('err') -> skips click flow and uses /api/consulta/stampa/promemoria
+    mock_driver.execute_script.return_value = "err"
+    fake_pdf = b"%PDF-1.7\nAPI_PDF_CONTENT\n%%EOF"
+    mock_driver.execute_async_script.return_value = base64.b64encode(fake_pdf).decode("ascii")
+    ctrl.browser.start.return_value = mock_driver
+
+    ric = {
+        "codice": "0300A-4656584026",
+        "prestazioni": ["VISITA OCULISTICA"],
+    }
+    out = Controller.download_ricetta(ctrl, ric, out_dir=str(tmp_path))
+    assert out is not None
+    assert out.suffix == ".pdf"
+    assert out.read_bytes() == fake_pdf
+    expected_url = (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/0300A4656584026"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    )
+    mock_driver.get.assert_called_once_with(expected_url)
+    assert mock_driver.execute_async_script.call_args[0][1] == "/api/consulta/stampa/promemoria"
+    assert mock_driver.execute_async_script.call_args[0][2] == "0300A4656584026"
 
 
 
