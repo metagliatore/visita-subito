@@ -705,6 +705,39 @@ def test_get_appuntamenti_switches_to_appuntamenti_tab(monkeypatch):
     assert any("typeTabAppuntamenti" in s for s in scripts)
 
 
+def test_new_monitor_with_data_a_does_not_invent_data_attuale():
+    ctrl = MagicMock()
+    ctrl.paused = False
+    ctrl.store.get_monitors.return_value = []
+    ctrl.criteri_default.return_value = {"province": ["MILANO CITTA'"]}
+
+    mid = Controller.aggiungi_monitor(
+        ctrl,
+        tipo="new",
+        descrizione="VISITA ORTOPEDICA",
+        nre="0300A-4577571201",
+        criteri={"data_dal": "10/12/2026", "data_a": "31/12/2026"},
+    )
+    assert mid.startswith("new-VISITA-ORTOPEDICA-")
+    saved = ctrl.store.add_monitor.call_args[0][0]
+    assert "data_attuale" not in saved
+    assert "data_attuale" not in saved["criteri"]
+    ctrl.store.record_prenotazione.assert_not_called()
+
+    # Even if an old persisted new monitor had a stale data_attuale, status_text must ignore it
+    ctrl._flows = [MagicMock(mid=mid, type="new", search_strategy="first_match", criteri=saved["criteri"])]
+    ctrl.cfg.settings = {"session": {"max_idle_seconds": 3600}}
+    ctrl.login_bloccato = False
+    ctrl.login_in_corso = False
+    ctrl.polling_in_corso = False
+    ctrl.sess.session_valid = True
+    ctrl.sess.is_expired.return_value = False
+    ctrl._nome_leggibile = Controller._nome_leggibile
+    ctrl.store.get_monitors.return_value = [{**saved, "data_attuale": "31/12/2026"}]
+
+    status = Controller.status_text(ctrl)
+    assert "Appuntamento attuale" not in status
+    assert "Range: da 10/12/2026 a 31/12/2026" in status
 
 
 

@@ -36,7 +36,7 @@ class Flow:
         self.bot = bot
         self.store = store
         self.criteri = dict(monitor.get("criteri", {}))
-        if monitor.get("data_attuale") and not self.criteri.get("data_attuale"):
+        if monitor.get("type") != "new" and monitor.get("data_attuale") and not self.criteri.get("data_attuale"):
             self.criteri["data_attuale"] = monitor["data_attuale"]
 
         # Multi-province search strategy:
@@ -734,7 +734,7 @@ class Flow:
         if self.type == "new" and action_state == "done_pending_choice" and manual:
             log.info("[%s] /poll manuale su monitor done_pending_choice: promozione automatica a ricerca anticipo", self.mid)
             pren = self.store.get_prenotazione(self.mid)
-            d_str = pren.get("data_ora") or self.monitor.get("data_attuale") or ""
+            d_str = (pren.get("data_ora") if isinstance(pren, dict) else "") or ""
             data_info = f" ({d_str})" if d_str else ""
             if hasattr(self.bot, "notify"):
                 self.bot.notify(
@@ -985,6 +985,20 @@ class Flow:
 
         return self._request_approval(match)
 
+    def _get_data_attuale(self) -> str:
+        """Return existing appointment date/time for reschedule flows, never for new bookings."""
+        if self.type == "new" or self.monitor.get("type") == "new":
+            return ""
+        d_attuale = (
+            self.monitor.get("data_attuale")
+            or self.criteri.get("data_attuale")
+            or ""
+        )
+        if not d_attuale and hasattr(self.store, "get_prenotazione"):
+            pren = self.store.get_prenotazione(self.mid)
+            d_attuale = (pren.get("data_ora") if isinstance(pren, dict) else "") or ""
+        return str(d_attuale).strip()
+
     def _esegui_autobook(self, slot, delta_days: int, min_days: int) -> str:
         """Execute instant booking without waiting for manual user approval on Telegram."""
         import html as _html
@@ -997,13 +1011,7 @@ class Flow:
         sede = extra.get("sede", "")
         comune = extra.get("comune", "")
 
-        d_attuale = (
-            self.monitor.get("data_attuale")
-            or self.criteri.get("data_attuale")
-        )
-        if not d_attuale and hasattr(self.store, "get_prenotazione"):
-            pren = self.store.get_prenotazione(self.mid)
-            d_attuale = pren.get("data_ora") if pren else ""
+        d_attuale = self._get_data_attuale()
 
         luogo = []
         if sede and sede != azienda:
@@ -1099,13 +1107,7 @@ class Flow:
             range_txt += f"\n⏰ Fascia: {descrivi_fascia(fascia)}"
 
         vecchio_info = ""
-        d_attuale = (
-            self.monitor.get("data_attuale")
-            or self.criteri.get("data_attuale")
-        )
-        if not d_attuale and hasattr(self.store, "get_prenotazione"):
-            pren = self.store.get_prenotazione(self.mid)
-            d_attuale = pren.get("data_ora") if pren else ""
+        d_attuale = self._get_data_attuale()
 
         if d_attuale:
             from services.deadline import parse_appuntamento_datetime

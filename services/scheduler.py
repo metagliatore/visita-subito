@@ -510,14 +510,13 @@ class Controller:
             parola = tipo
         prog = len(self.store.get_monitors()) + 1
         mid = f"{tipo}-{parola}-{prog}"
-        data_att = data_attuale or crit.get("data_a", "")
+        data_att = data_attuale or (crit.get("data_a", "") if tipo == "reschedule" else "")
         monitor = {"id": mid, "type": tipo, "enabled": True,
                     "ricetta": descrizione, "nre": nre or "", "criteri": crit,
                     "data_ricetta": data_ricetta or ""}
-        if data_att:
+        if data_att and (tipo == "reschedule" or data_attuale):
             monitor["data_attuale"] = data_att
-            if tipo == "reschedule" or data_attuale:
-                crit["data_attuale"] = data_att
+            crit["data_attuale"] = data_att
         self.store.add_monitor(monitor)
         self.store.mark_action(mid, "idle", "monitor creato")
         if tipo == "reschedule" and data_att:
@@ -756,7 +755,7 @@ class Controller:
             if nre:
                 riga += f"\n  🔖 NRE: {nre}"
             riga += f"\n  Tipo: {tipo_nome.get(f.type, f.type)}"
-            if f.type == "reschedule" or (isinstance(mon, dict) and mon.get("data_attuale")):
+            if f.type == "reschedule":
                 d_att = (mon.get("data_attuale") or "").strip() if isinstance(mon, dict) else ""
                 if not d_att and hasattr(f, "criteri"):
                     d_att = str(f.criteri.get("data_attuale", "")).strip()
