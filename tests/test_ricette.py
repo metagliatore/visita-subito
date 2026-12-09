@@ -295,4 +295,35 @@ def test_apri_tab_ricette_redirect_and_success(monkeypatch):
     assert drv_ok.execute_script.call_count >= 2
 
 
+def test_parse_ricette_prenotaonline_dettaglio_link_download():
+    html = """
+    <ul class="lista-ricette">
+      <li ng-repeat="ricetta in listaRicetteAppuntamentiCtrl.ricette" class="ng-scope">
+        <div class="row">
+          <div class="col-md-8">
+            <div class="row">
+              <div class="ricetta-field-title"><span>Codice ricetta:</span></div>
+              <div class="ricetta-field-value"><span class="ng-binding">0300A-4577571201</span></div>
+            </div>
+            <div class="row prestazione-field">
+              <div class="ricetta-field-title"><span>Prestazioni:</span></div>
+              <div class="ricetta-field-value"><span>
+                <ul class="prestazioni-list"><li>VISITA ORTOPEDICA</li></ul>
+              </span></div>
+            </div>
+          </div>
+          <div class="col-md-4 azioni">
+            <button ng-click="ricettaCtrl.prenotaAppuntamento(ricettaCtrl.ricetta)">Prenota</button>
+            <button ng-click="ricettaCtrl.dettaglioRicetta(ricettaCtrl.ricetta)">Dettaglio</button>
+          </div>
+        </div>
+      </li>
+      <!-- end ngRepeat: ricetta in listaRicetteAppuntamentiCtrl.ricette -->
+    </ul>
+    """
+    res = parse_ricette(html)
+    assert len(res) == 1
+    assert res[0]["link_download"] == "prenotaonline:dettaglio:0300A-4577571201"
+
+
 

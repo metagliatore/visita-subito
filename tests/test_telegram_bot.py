@@ -664,6 +664,32 @@ def test_h_ricette_status_icon_prenotabile_vs_prenotata():
     assert "💊 Farmaco" in msg_list
 
 
+def test_scarica_ricetta_prenotaonline_dettaglio_sends_photo(tmp_path):
+    img_file = tmp_path / "ricetta_0300A-4577571201.jpg"
+    img_file.write_bytes(b"\xff\xd8\xff\xe0JPEG")
+
+    bot = TelegramBot.__new__(TelegramBot)
+    bot.controller = MagicMock()
+    bot.controller.download_ricetta.return_value = img_file
+
+    up = MagicMock()
+    q = up.callback_query
+    q.edit_message_text = AsyncMock()
+    q.message.reply_photo = AsyncMock()
+    q.answer = AsyncMock()
+
+    ric = {
+        "codice": "0300A-4577571201",
+        "prestazioni": ["VISITA ORTOPEDICA"],
+        "link_download": "prenotaonline:dettaglio:0300A-4577571201",
+    }
+    asyncio.run(bot._scarica_ricetta(up, ric))
+
+    bot.controller.download_ricetta.assert_called_once_with(ric)
+    q.message.reply_photo.assert_awaited_once()
+    assert "Ricetta scaricata e inviata" in q.edit_message_text.call_args_list[-1][0][0]
+
+
 def test_h_anticipa_with_arg():
     from services.telegram_bot import TelegramBot
     bot = TelegramBot("dummy", "123")

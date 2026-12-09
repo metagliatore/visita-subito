@@ -740,4 +740,33 @@ def test_new_monitor_with_data_a_does_not_invent_data_attuale():
     assert "Range: da 10/12/2026 a 31/12/2026" in status
 
 
+def test_download_ricetta_extracts_blob_image_and_closes_modal(tmp_path, monkeypatch):
+    import base64
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+    ctrl = MagicMock()
+    ctrl._browser_lock = threading.RLock()
+    ctrl.assicura_sessione_attiva.return_value = True
+
+    mock_driver = MagicMock()
+    # 1) click Dettaglio -> True, 2) wait loop -> "ok", 3) finally close modal -> None
+    mock_driver.execute_script.side_effect = [True, "ok", None]
+    fake_jpg = b"\xff\xd8\xff\xe0FAKE_JPEG_DATA"
+    mock_driver.execute_async_script.return_value = base64.b64encode(fake_jpg).decode("ascii")
+    ctrl._open_ricette_tab_with_relogin.return_value = mock_driver
+
+    ric = {
+        "codice": "0300A-4577571201",
+        "prestazioni": ["VISITA ORTOPEDICA"],
+        "link_download": "prenotaonline:dettaglio:0300A-4577571201",
+    }
+    out = Controller.download_ricetta(ctrl, ric, out_dir=str(tmp_path))
+    assert out is not None
+    assert out.exists()
+    assert out.suffix == ".jpg"
+    assert out.read_bytes() == fake_jpg
+    # Modal close script was invoked in finally
+    assert mock_driver.execute_script.call_count == 3
+
+
 

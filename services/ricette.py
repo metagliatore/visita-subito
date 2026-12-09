@@ -222,6 +222,7 @@ def _parse_prenotaonline_cards(html: str) -> list[dict]:
         has_prenota_visita = bool(re.search(r'<button\b[^>]*ng-click=["\'][^"\']*prenotaAppuntamento\b', content, re.I))
         has_prenota_lab = bool(re.search(r'<button\b[^>]*ng-click=["\'][^"\']*prenotaLaboratorio\b', content, re.I))
         has_prenota_tampone = bool(re.search(r'<button\b[^>]*ng-click=["\'][^"\']*prenotaTampone\b', content, re.I))
+        has_dettaglio = bool(re.search(r'<button\b[^>]*ng-click=["\'][^"\']*dettaglioRicetta\b', content, re.I))
 
         if has_prenota_lab or has_prenota_tampone:
             categoria = "laboratorio"
@@ -237,9 +238,10 @@ def _parse_prenotaonline_cards(html: str) -> list[dict]:
             stato = "Non prenotabile"
 
         rid = re.sub(r"[^A-Za-z0-9_\-]", "", cod) or f"ric_{idx}"
+        cod_eff = cod or rid
         out.append({
             "id": rid,
-            "codice": cod or rid,
+            "codice": cod_eff,
             "prestazioni": prestazioni,
             "stato": stato,
             "regime": None,
@@ -250,7 +252,7 @@ def _parse_prenotaonline_cards(html: str) -> list[dict]:
             "prenotabile": prenotabile,
             "automatizzabile": prenotabile and categoria == "specialistica",
             "link": "prenotaonline" if prenotabile else None,
-            "link_download": None,
+            "link_download": f"prenotaonline:dettaglio:{cod_eff}" if has_dettaglio else None,
         })
     return out
 

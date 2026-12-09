@@ -404,6 +404,26 @@ class Controller:
             if acquired:
                 lock.release()
 
+    def _open_ricette_tab_with_relogin(self):
+        """Open PrenotaOnline 'Le mie ricette' tab, retrying login once if redirected.
+
+        Caller must hold `_browser_lock` (or call after `assicura_sessione_attiva`).
+        Returns active webdriver on success, or None if login/auth fails.
+        """
+        driver = self.browser.start()
+        ok = apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato)
+        if not ok:
+            log.warning("ricette: sessione non valida o reindirizzata al login, tento re-login")
+            self.sess.session_valid = False
+            if not self.assicura_sessione_attiva(force_login=True):
+                return None
+            driver = self.browser.start()
+            if not apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato):
+                log.warning("ricette: sessione ancora non valida dopo re-login")
+                self.sess.session_valid = False
+                return None
+        return driver
+
     def get_ricette(self) -> list | None:
         """Read Prescriptions tab in PrenotaOnline and return classified cards.
 
@@ -415,18 +435,9 @@ class Controller:
         lock = getattr(self, "_browser_lock", None) or threading.RLock()
         lock.acquire()
         try:
-            driver = self.browser.start()
-            ok = apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato)
-            if not ok:
-                log.warning("get_ricette: sessione non valida o reindirizzata al login, tento re-login")
-                self.sess.session_valid = False
-                if not self.assicura_sessione_attiva(force_login=True):
-                    return None
-                driver = self.browser.start()
-                if not apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato):
-                    log.warning("get_ricette: sessione ancora non valida dopo re-login")
-                    self.sess.session_valid = False
-                    return None
+            driver = self._open_ricette_tab_with_relogin()
+            if driver is None:
+                return None
             try:
                 from pathlib import Path
                 Path("data/study").mkdir(parents=True, exist_ok=True)
@@ -437,6 +448,120 @@ class Controller:
             html = driver.page_source
             return parse_ricette(html)
         finally:
+            lock.release()
+
+    def download_ricetta(self, ricetta: dict, out_dir: str = "data/ricette"):
+        """Download prescription detail image from PrenotaOnline 'Dettaglio' modal.
+
+        Returns the saved Path on success, or None if unavailable/failed.
+        """
+        import base64
+        import re as _re
+        from pathlib import Path
+        from selenium.webdriver.common.by import By
+
+        if not self.assicura_sessione_attiva():
+            return None
+
+        codice = (ricetta.get("codice") or ricetta.get("nre") or "").strip()
+        prestazioni = ricetta.get("prestazioni") or []
+        prest_hint = (ricetta.get("prestazione") or (prestazioni[0] if prestazioni else "") or "").strip()
+        safe_cod = _re.sub(r"[^A-Za-z0-9_\-]", "_", codice or "ricetta").strip("_") or "ricetta"
+
+        lock = getattr(self, "_browser_lock", None) or threading.RLock()
+        lock.acquire()
+        driver = None
+        try:
+            driver = self._open_ricette_tab_with_relogin()
+            if driver is None:
+                return None
+
+            cod_clean = _re.sub(r"[^a-zA-Z0-9]", "", codice).lower()
+            clicked = driver.execute_script(
+                "var clean = function(s){return String(s||'').replace(/[^a-zA-Z0-9]/g,'').toLowerCase();};"
+                "var qCod = arguments[0], qPrest = arguments[1];"
+                "var btns = Array.from(document.querySelectorAll(\"ul.lista-ricette > li button[ng-click*='dettaglioRicetta']\"));"
+                "var target = null;"
+                "if (qCod) {"
+                "  target = btns.find(function(b){var li=b.closest('li'); return li && clean(li.textContent).indexOf(qCod) > -1;});"
+                "}"
+                "if (!target && qPrest) {"
+                "  target = btns.find(function(b){var li=b.closest('li'); return li && (li.textContent||'').toLowerCase().indexOf(qPrest) > -1;});"
+                "}"
+                "if (!target) return false;"
+                "target.scrollIntoView({block:'center'});"
+                "target.click();"
+                "return true;",
+                cod_clean,
+                prest_hint.lower(),
+            )
+            if not clicked:
+                log.warning("download_ricetta: bottone Dettaglio non trovato per %s", codice or prest_hint)
+                return None
+
+            # Wait for blob image to finish loading (or error alert)
+            ready = False
+            for _ in range(30):
+                state = driver.execute_script(
+                    "var err = document.querySelector('form.dettaglio-ricetta .alert-warning');"
+                    "if (err && err.offsetParent !== null) return 'err';"
+                    "var img = document.querySelector('form.dettaglio-ricetta img[src]');"
+                    "if (img && img.src && img.complete && img.naturalWidth > 0) return 'ok';"
+                    "return '';"
+                )
+                if state == "ok":
+                    ready = True
+                    break
+                if state == "err":
+                    log.warning("download_ricetta: anteprima non disponibile sul portale per %s", codice)
+                    return None
+                time.sleep(0.5)
+
+            if not ready:
+                log.warning("download_ricetta: timeout caricamento immagine dettaglio per %s", codice)
+                return None
+
+            raw_bytes = None
+            try:
+                b64 = driver.execute_async_script(
+                    "var cb = arguments[arguments.length - 1];"
+                    "var img = document.querySelector('form.dettaglio-ricetta img[src]');"
+                    "if (!img || !img.src) { cb(null); return; }"
+                    "fetch(img.src).then(function(r){ return r.arrayBuffer(); }).then(function(buf){"
+                    "  var bytes = new Uint8Array(buf), bin = '';"
+                    "  for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);"
+                    "  cb(btoa(bin));"
+                    "}).catch(function(){ cb(null); });"
+                )
+                if b64:
+                    raw_bytes = base64.b64decode(b64)
+            except Exception as e:  # noqa: BLE001
+                log.debug("download_ricetta: fetch blob fallback a screenshot: %s", e)
+
+            if not raw_bytes:
+                try:
+                    img_el = driver.find_element(By.CSS_SELECTOR, "form.dettaglio-ricetta img[src]")
+                    raw_bytes = img_el.screenshot_as_png
+                except Exception as e:  # noqa: BLE001
+                    log.warning("download_ricetta: screenshot elemento fallito: %s", e)
+                    return None
+
+            ext = "png" if raw_bytes.startswith(b"\x89PNG") else "jpg"
+            dest_dir = Path(out_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / f"ricetta_{safe_cod}.{ext}"
+            dest.write_bytes(raw_bytes)
+            log.info("Ricetta salvata su %s (%d bytes)", dest, len(raw_bytes))
+            return dest
+        finally:
+            if driver is not None:
+                try:
+                    driver.execute_script(
+                        "var b = document.querySelector(\"button[ng-click*='dettaglioRicettaCtrl.chiudi'], .modal-footer button[data-dismiss=modal]\");"
+                        "if (b) b.click();"
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
             lock.release()
 
     def decide_request(self, req_id: str, approved: bool, extra: dict = None):
