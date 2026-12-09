@@ -752,7 +752,7 @@ def test_download_ricetta_extracts_blob_image_and_closes_modal(tmp_path, monkeyp
     # 1) click Dettaglio -> True, 2) wait loop -> "ok", 3) finally close modal -> None
     mock_driver.execute_script.side_effect = [True, "ok", None]
     fake_jpg = b"\xff\xd8\xff\xe0FAKE_JPEG_DATA"
-    mock_driver.execute_async_script.return_value = base64.b64encode(fake_jpg).decode("ascii")
+    mock_driver.execute_async_script.return_value = "data:image/jpeg;base64," + base64.b64encode(fake_jpg).decode("ascii")
     ctrl._open_ricette_tab_with_relogin.return_value = mock_driver
 
     ric = {
@@ -765,6 +765,12 @@ def test_download_ricetta_extracts_blob_image_and_closes_modal(tmp_path, monkeyp
     assert out.exists()
     assert out.suffix == ".jpg"
     assert out.read_bytes() == fake_jpg
+    # Verify selector ignores spinner loader.gif by requiring img.img-responsive + blob/data src
+    wait_js = mock_driver.execute_script.call_args_list[1][0][0]
+    assert "img.img-responsive[src]" in wait_js
+    assert "blob:|data:image" in wait_js
+    fetch_js = mock_driver.execute_async_script.call_args[0][0]
+    assert "img.img-responsive[src]" in fetch_js
     # Modal close script was invoked in finally
     assert mock_driver.execute_script.call_count == 3
 

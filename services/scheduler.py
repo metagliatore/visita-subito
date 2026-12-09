@@ -499,14 +499,17 @@ class Controller:
                 log.warning("download_ricetta: bottone Dettaglio non trovato per %s", codice or prest_hint)
                 return None
 
-            # Wait for blob image to finish loading (or error alert)
+            # Wait for real prescription blob/data image (ignoring spinner loader.gif)
             ready = False
             for _ in range(30):
                 state = driver.execute_script(
                     "var err = document.querySelector('form.dettaglio-ricetta .alert-warning');"
                     "if (err && err.offsetParent !== null) return 'err';"
-                    "var img = document.querySelector('form.dettaglio-ricetta img[src]');"
-                    "if (img && img.src && img.complete && img.naturalWidth > 0) return 'ok';"
+                    "var imgs = Array.from(document.querySelectorAll('form.dettaglio-ricetta img.img-responsive[src]'));"
+                    "var img = imgs.find(function(el){"
+                    "  return el.src && /^(blob:|data:image\\/)/i.test(el.src) && el.complete && el.naturalWidth > 50;"
+                    "});"
+                    "if (img) return 'ok';"
                     "return '';"
                 )
                 if state == "ok":
@@ -525,22 +528,26 @@ class Controller:
             try:
                 b64 = driver.execute_async_script(
                     "var cb = arguments[arguments.length - 1];"
-                    "var img = document.querySelector('form.dettaglio-ricetta img[src]');"
-                    "if (!img || !img.src) { cb(null); return; }"
-                    "fetch(img.src).then(function(r){ return r.arrayBuffer(); }).then(function(buf){"
-                    "  var bytes = new Uint8Array(buf), bin = '';"
-                    "  for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);"
-                    "  cb(btoa(bin));"
+                    "var imgs = Array.from(document.querySelectorAll('form.dettaglio-ricetta img.img-responsive[src]'));"
+                    "var img = imgs.find(function(el){ return el.src && /^(blob:|data:image\\/)/i.test(el.src); });"
+                    "if (!img) { cb(null); return; }"
+                    "if (/^data:image\\//i.test(img.src)) { cb(img.src); return; }"
+                    "fetch(img.src).then(function(r){ return r.blob(); }).then(function(blob){"
+                    "  var fr = new FileReader();"
+                    "  fr.onloadend = function(){ cb(fr.result || null); };"
+                    "  fr.onerror = function(){ cb(null); };"
+                    "  fr.readAsDataURL(blob);"
                     "}).catch(function(){ cb(null); });"
                 )
-                if b64:
-                    raw_bytes = base64.b64decode(b64)
+                if isinstance(b64, str) and b64:
+                    payload = b64.split(",", 1)[1] if "," in b64 else b64
+                    raw_bytes = base64.b64decode(payload)
             except Exception as e:  # noqa: BLE001
                 log.debug("download_ricetta: fetch blob fallback a screenshot: %s", e)
 
             if not raw_bytes:
                 try:
-                    img_el = driver.find_element(By.CSS_SELECTOR, "form.dettaglio-ricetta img[src]")
+                    img_el = driver.find_element(By.CSS_SELECTOR, "form.dettaglio-ricetta img.img-responsive[src]")
                     raw_bytes = img_el.screenshot_as_png
                 except Exception as e:  # noqa: BLE001
                     log.warning("download_ricetta: screenshot elemento fallito: %s", e)

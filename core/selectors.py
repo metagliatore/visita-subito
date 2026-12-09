@@ -358,7 +358,7 @@ RICETTE = {
     "btn_prenota": [("css", "button[ng-click*='prenotaAppuntamento']")],
     "btn_dettaglio": [("css", "button[ng-click*='dettaglioRicetta']")],
     "btn_load_more": [("css", "button[ng-click*='loadMoreRicette']")],
-    "modal_dettaglio_img": [("css", "form.dettaglio-ricetta img[src]")],
+    "modal_dettaglio_img": [("css", "form.dettaglio-ricetta img.img-responsive[src]")],
     "modal_dettaglio_err": [("css", "form.dettaglio-ricetta .alert-warning")],
     "modal_dettaglio_chiudi": [("css", "button[ng-click*='dettaglioRicettaCtrl.chiudi']")],
     # Legacy fallbacks (kept for backwards compatibility)
