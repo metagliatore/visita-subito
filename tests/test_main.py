@@ -91,3 +91,30 @@ def test_main_runs_cli_mode(tmp_path, monkeypatch):
         assert isinstance(ui_arg, CliUI)
         assert ui_arg.sound_alert is True
         mock_ctl.run.assert_called_once_with(run_bot=False)
+
+
+def test_pyinstaller_spec_includes_all_local_modules():
+    import ast
+    root = Path(__file__).resolve().parent.parent
+    spec_src = (root / "prenotazioni.spec").read_text(encoding="utf-8")
+    tree = ast.parse(spec_src)
+    hidden = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "hiddenimports":
+                    if isinstance(node.value, ast.List):
+                        for elt in node.value.elts:
+                            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                hidden.add(elt.value)
+
+    missing = []
+    for pkg in ("core", "flows", "services", "state"):
+        assert pkg in hidden, f"Package {pkg} missing from prenotazioni.spec hiddenimports"
+        for py_file in sorted((root / pkg).glob("*.py")):
+            if py_file.name == "__init__.py":
+                continue
+            mod = f"{pkg}.{py_file.stem}"
+            if mod not in hidden:
+                missing.append(mod)
+    assert not missing, f"Local modules missing from prenotazioni.spec hiddenimports: {missing}"
