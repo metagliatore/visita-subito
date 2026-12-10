@@ -1,3 +1,16 @@
+## v0.6.0 (2026-12-10)
+
+### Feat
+
+- **ricette**: download official PDF from FSE document detail page
+
+### Fix
+
+- **build**: include commute, deadline and donation in PyInstaller hiddenimports
+- **ricette**: wait for prescription blob image instead of loader spinner
+- **ricette**: download prescription preview from PrenotaOnline Dettaglio modal
+- **scheduler**: do not set data_attuale from data_a on new monitors
+
 ## v0.5.1 (2026-12-01)
 
 ### Fix

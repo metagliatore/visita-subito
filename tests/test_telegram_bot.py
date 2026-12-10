@@ -664,6 +664,36 @@ def test_h_ricette_status_icon_prenotabile_vs_prenotata():
     assert "💊 Farmaco" in msg_list
 
 
+def test_scarica_ricetta_fse_dettaglio_sends_pdf_document(tmp_path):
+    pdf_file = tmp_path / "ricetta_0300A-4577571201.pdf"
+    pdf_file.write_bytes(b"%PDF-1.4\nFAKE_PDF")
+
+    bot = TelegramBot.__new__(TelegramBot)
+    bot.controller = MagicMock()
+    bot.controller.download_ricetta.return_value = pdf_file
+
+    up = MagicMock()
+    q = up.callback_query
+    q.edit_message_text = AsyncMock()
+    q.message.reply_document = AsyncMock()
+    q.answer = AsyncMock()
+
+    ric = {
+        "codice": "0300A-4577571201",
+        "prestazioni": ["VISITA ORTOPEDICA"],
+        "link_download": (
+            "https://www.fascicolosanitario.regione.lombardia.it"
+            "/web/areaprivata/documenti/dettaglio/0300A4577571201"
+            "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+        ),
+    }
+    asyncio.run(bot._scarica_ricetta(up, ric))
+
+    bot.controller.download_ricetta.assert_called_once_with(ric)
+    q.message.reply_document.assert_awaited_once()
+    assert "Ricetta scaricata e inviata" in q.edit_message_text.call_args_list[-1][0][0]
+
+
 def test_h_anticipa_with_arg():
     from services.telegram_bot import TelegramBot
     bot = TelegramBot("dummy", "123")

@@ -27,6 +27,25 @@ log = logging.getLogger(__name__)
 FLOW_TYPES = {"new": NewBookingFlow, "reschedule": RescheduleFlow}
 
 
+def _decode_pdf_payload(raw_val) -> bytes | None:
+    """Decode a base64 / data-URL string and verify it holds a PDF payload."""
+    import base64
+
+    if not isinstance(raw_val, str) or not raw_val.strip():
+        return None
+    payload = raw_val.strip()
+    if "," in payload and payload.lower().startswith("data:"):
+        payload = payload.split(",", 1)[1]
+    try:
+        decoded = base64.b64decode(payload, validate=False)
+    except Exception:  # noqa: BLE001
+        return None
+    idx = decoded[:64].find(b"%PDF")
+    if idx == -1:
+        return None
+    return decoded[idx:]
+
+
 class Controller:
     def __init__(self, cfg: Config, bot):
         self.cfg = cfg
@@ -404,6 +423,26 @@ class Controller:
             if acquired:
                 lock.release()
 
+    def _open_ricette_tab_with_relogin(self):
+        """Open PrenotaOnline 'Le mie ricette' tab, retrying login once if redirected.
+
+        Caller must hold `_browser_lock` (or call after `assicura_sessione_attiva`).
+        Returns active webdriver on success, or None if login/auth fails.
+        """
+        driver = self.browser.start()
+        ok = apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato)
+        if not ok:
+            log.warning("ricette: sessione non valida o reindirizzata al login, tento re-login")
+            self.sess.session_valid = False
+            if not self.assicura_sessione_attiva(force_login=True):
+                return None
+            driver = self.browser.start()
+            if not apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato):
+                log.warning("ricette: sessione ancora non valida dopo re-login")
+                self.sess.session_valid = False
+                return None
+        return driver
+
     def get_ricette(self) -> list | None:
         """Read Prescriptions tab in PrenotaOnline and return classified cards.
 
@@ -415,18 +454,9 @@ class Controller:
         lock = getattr(self, "_browser_lock", None) or threading.RLock()
         lock.acquire()
         try:
-            driver = self.browser.start()
-            ok = apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato)
-            if not ok:
-                log.warning("get_ricette: sessione non valida o reindirizzata al login, tento re-login")
-                self.sess.session_valid = False
-                if not self.assicura_sessione_attiva(force_login=True):
-                    return None
-                driver = self.browser.start()
-                if not apri_tab_ricette(driver, is_auth_fn=self.sess.is_autenticato):
-                    log.warning("get_ricette: sessione ancora non valida dopo re-login")
-                    self.sess.session_valid = False
-                    return None
+            driver = self._open_ricette_tab_with_relogin()
+            if driver is None:
+                return None
             try:
                 from pathlib import Path
                 Path("data/study").mkdir(parents=True, exist_ok=True)
@@ -437,6 +467,225 @@ class Controller:
             html = driver.page_source
             return parse_ricette(html)
         finally:
+            lock.release()
+
+    def download_ricetta(self, ricetta: dict, out_dir: str = "data/ricette"):
+        """Download official prescription PDF from FSE document detail page.
+
+        Follows `/web/areaprivata/documenti/dettaglio/<codice>?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1`,
+        triggers the UI download (capturing the Blob or Chrome `.pdf` file),
+        and falls back to `/api/consulta/stampa/promemoria` on the FSE origin.
+        Returns the saved Path on success, or None if unavailable/failed.
+        """
+        import re as _re
+        import shutil
+        from pathlib import Path
+
+        if not self.assicura_sessione_attiva():
+            return None
+
+        codice = (ricetta.get("codice") or ricetta.get("nre") or "").strip()
+        link_dl = (ricetta.get("link_download") or "").strip()
+        if not codice and link_dl:
+            m_id = _re.search(r"dettaglio[:/]([A-Za-z0-9_\-]+)", link_dl)
+            if m_id:
+                codice = m_id.group(1)
+
+        cod_clean = _re.sub(r"[^A-Za-z0-9]", "", codice)
+        safe_cod = _re.sub(r"[^A-Za-z0-9_\-]", "_", codice or cod_clean or "ricetta").strip("_") or "ricetta"
+        if not cod_clean:
+            log.warning("download_ricetta: codice ricetta mancante")
+            return None
+
+        def _is_fse_auth(drv) -> bool:
+            url = (getattr(drv, "current_url", "") or "").split("?")[0].lower()
+            if not url or "about:blank" in url:
+                return False
+            if any(k in url for k in ("idpcwrapper", "identity.", "/login", "/sso", "/public/")):
+                return False
+            return "/web/areaprivata/" in url
+
+        if link_dl.startswith("https://www.fascicolosanitario.regione.lombardia.it/web/areaprivata/documenti/dettaglio/"):
+            detail_url = link_dl
+        else:
+            detail_url = selectors.FSE_DOCUMENTI["dettaglio_url_template"].format(codice=cod_clean)
+
+        lock = getattr(self, "_browser_lock", None) or threading.RLock()
+        lock.acquire()
+        dl_tmp = None
+        try:
+            driver = self.browser.start()
+            driver.get(detail_url)
+            for _ in range(10):
+                if _is_fse_auth(driver):
+                    break
+                cur = (getattr(driver, "current_url", "") or "").lower()
+                if any(k in cur for k in ("idpcwrapper", "identity.", "/login", "/sso", "/public/")):
+                    break
+                time.sleep(0.5)
+
+            if not _is_fse_auth(driver):
+                log.info("download_ricetta: sessione FSE non autenticata su /web/areaprivata (%s), tento re-login...", getattr(driver, "current_url", ""))
+                if not self.assicura_sessione_attiva(force_login=True):
+                    return None
+                driver = self.browser.start()
+                driver.get(detail_url)
+                for _ in range(10):
+                    if _is_fse_auth(driver):
+                        break
+                    time.sleep(0.5)
+
+            if not _is_fse_auth(driver):
+                log.warning("download_ricetta: impossibile aprire dettaglio FSE per %s (%s)", codice, getattr(driver, "current_url", ""))
+                return None
+
+            dl_tmp = Path(out_dir) / f".tmp_dl_{safe_cod}_{int(time.time() * 1000)}"
+            dl_tmp.mkdir(parents=True, exist_ok=True)
+            try:
+                driver.execute_cdp_cmd(
+                    "Page.setDownloadBehavior",
+                    {"behavior": "allow", "downloadPath": str(dl_tmp.resolve())},
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+            # Wait for FSE detail page download button or unavailable error state
+            ui_ready = False
+            for _ in range(40):
+                state = driver.execute_script(
+                    "var btn = document.querySelector('button.dettaglio-documento__link-download');"
+                    "if (btn && !btn.disabled && btn.offsetParent !== null) return 'ready';"
+                    "var err = document.querySelector('app-service-unavailable-inline-state');"
+                    "if (err && err.offsetParent !== null) return 'err';"
+                    "return '';"
+                )
+                if state == "ready":
+                    ui_ready = True
+                    break
+                if state == "err":
+                    log.debug("download_ricetta: anteprima FSE segnala stato non disponibile per %s, tento API diretta", codice)
+                    break
+                time.sleep(0.5)
+
+            raw_bytes = None
+
+            if ui_ready:
+                # Hook URL.createObjectURL so Angular's blob download captures PDF bytes in memory too
+                clicked_btn = driver.execute_script(
+                    "if (!window.__vsPdfHooked) {"
+                    "  window.__vsPdfHooked = true;"
+                    "  window.__vsOrigCreateObjectURL = URL.createObjectURL.bind(URL);"
+                    "  URL.createObjectURL = function(obj) {"
+                    "    try {"
+                    "      if (obj instanceof Blob && (!obj.type || /pdf|octet/i.test(obj.type))) {"
+                    "        var fr = new FileReader();"
+                    "        fr.onloadend = function() { if (fr.result) window.__vsPdfB64 = fr.result; };"
+                    "        fr.readAsDataURL(obj);"
+                    "      }"
+                    "    } catch (e) {}"
+                    "    return window.__vsOrigCreateObjectURL(obj);"
+                    "  };"
+                    "}"
+                    "window.__vsPdfB64 = null;"
+                    "var b = document.querySelector('button.dettaglio-documento__link-download');"
+                    "if (!b || b.disabled) return false;"
+                    "b.scrollIntoView({block:'center'});"
+                    "b.click();"
+                    "return true;"
+                )
+
+                if clicked_btn:
+                    confirmed = False
+                    for _ in range(24):
+                        confirmed = bool(driver.execute_script(
+                            "var dlg = document.querySelector('app-documenti-download-confirm-dialog');"
+                            "if (!dlg) return false;"
+                            "var btn = dlg.querySelector('.documenti-download-confirm-dialog__actions button:not(.documenti-download-confirm-dialog__cancel)');"
+                            "if (!btn) {"
+                            "  var all = dlg.querySelectorAll('.documenti-download-confirm-dialog__actions button');"
+                            "  btn = all.length ? all[all.length - 1] : null;"
+                            "}"
+                            "if (!btn || btn.disabled) return false;"
+                            "btn.click();"
+                            "return true;"
+                        ))
+                        if confirmed:
+                            break
+                        time.sleep(0.25)
+
+                    if confirmed:
+                        for _ in range(50):
+                            captured = driver.execute_script("return window.__vsPdfB64 || null;")
+                            raw_bytes = _decode_pdf_payload(captured)
+                            if raw_bytes:
+                                break
+                            pdf_files = sorted(dl_tmp.glob("*.pdf"))
+                            if pdf_files and not list(dl_tmp.glob("*.crdownload")):
+                                data = pdf_files[0].read_bytes()
+                                idx = data[:64].find(b"%PDF")
+                                if idx != -1:
+                                    raw_bytes = data[idx:]
+                                    break
+                            time.sleep(0.3)
+
+            if not raw_bytes:
+                # Fallback: call FSE stampa/promemoria API directly on authenticated origin
+                try:
+                    api_res = driver.execute_async_script(
+                        "var cb = arguments[arguments.length - 1];"
+                        "var apiUrl = arguments[0], cod = arguments[1];"
+                        "var keys = ['pdfBase64', 'pdf', 'base64', 'fileBase64', 'contenuto', 'file'];"
+                        "var containers = ['data', 'payload', 'response', 'documento'];"
+                        "var pick = function(obj) {"
+                        "  if (typeof obj === 'string') return obj.trim() || null;"
+                        "  if (!obj || typeof obj !== 'object') return null;"
+                        "  for (var i = 0; i < keys.length; i++) {"
+                        "    if (typeof obj[keys[i]] === 'string' && obj[keys[i]].trim()) return obj[keys[i]].trim();"
+                        "  }"
+                        "  for (var j = 0; j < containers.length; j++) {"
+                        "    var sub = pick(obj[containers[j]]);"
+                        "    if (sub) return sub;"
+                        "  }"
+                        "  return null;"
+                        "};"
+                        "fetch(apiUrl, {"
+                        "  method: 'POST',"
+                        "  credentials: 'include',"
+                        "  headers: {'Content-Type': 'application/json', 'Accept': 'application/json, application/pdf'},"
+                        "  body: JSON.stringify({numeroRicettaElettronica: cod})"
+                        "}).then(function(r) {"
+                        "  if (!r.ok) { cb(null); return; }"
+                        "  var ct = (r.headers.get('content-type') || '').toLowerCase();"
+                        "  if (ct.indexOf('application/pdf') > -1) {"
+                        "    return r.blob().then(function(blob) {"
+                        "      var fr = new FileReader();"
+                        "      fr.onloadend = function() { cb(fr.result || null); };"
+                        "      fr.onerror = function() { cb(null); };"
+                        "      fr.readAsDataURL(blob);"
+                        "    });"
+                        "  }"
+                        "  return r.json().then(function(j) { cb(pick(j)); }).catch(function() { cb(null); });"
+                        "}).catch(function() { cb(null); });",
+                        selectors.FSE_DOCUMENTI["stampa_promemoria_api"],
+                        cod_clean,
+                    )
+                    raw_bytes = _decode_pdf_payload(api_res)
+                except Exception as e:  # noqa: BLE001
+                    log.debug("download_ricetta: fallback API stampa/promemoria fallito: %s", e)
+
+            if not raw_bytes:
+                log.warning("download_ricetta: impossibile scaricare PDF ufficiale FSE per %s", codice)
+                return None
+
+            dest_dir = Path(out_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / f"ricetta_{safe_cod}.pdf"
+            dest.write_bytes(raw_bytes)
+            log.info("Ricetta PDF salvata su %s (%d bytes)", dest, len(raw_bytes))
+            return dest
+        finally:
+            if dl_tmp is not None:
+                shutil.rmtree(dl_tmp, ignore_errors=True)
             lock.release()
 
     def decide_request(self, req_id: str, approved: bool, extra: dict = None):
@@ -510,14 +759,13 @@ class Controller:
             parola = tipo
         prog = len(self.store.get_monitors()) + 1
         mid = f"{tipo}-{parola}-{prog}"
-        data_att = data_attuale or crit.get("data_a", "")
+        data_att = data_attuale or (crit.get("data_a", "") if tipo == "reschedule" else "")
         monitor = {"id": mid, "type": tipo, "enabled": True,
                     "ricetta": descrizione, "nre": nre or "", "criteri": crit,
                     "data_ricetta": data_ricetta or ""}
-        if data_att:
+        if data_att and (tipo == "reschedule" or data_attuale):
             monitor["data_attuale"] = data_att
-            if tipo == "reschedule" or data_attuale:
-                crit["data_attuale"] = data_att
+            crit["data_attuale"] = data_att
         self.store.add_monitor(monitor)
         self.store.mark_action(mid, "idle", "monitor creato")
         if tipo == "reschedule" and data_att:
@@ -756,7 +1004,7 @@ class Controller:
             if nre:
                 riga += f"\n  🔖 NRE: {nre}"
             riga += f"\n  Tipo: {tipo_nome.get(f.type, f.type)}"
-            if f.type == "reschedule" or (isinstance(mon, dict) and mon.get("data_attuale")):
+            if f.type == "reschedule":
                 d_att = (mon.get("data_attuale") or "").strip() if isinstance(mon, dict) else ""
                 if not d_att and hasattr(f, "criteri"):
                     d_att = str(f.criteri.get("data_attuale", "")).strip()

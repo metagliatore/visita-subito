@@ -356,11 +356,37 @@ RICETTE = {
     "filtro_tutte": [("id", "tuttericette")],
     "lista_ricette_rows": [("css", "ul.lista-ricette > li")],
     "btn_prenota": [("css", "button[ng-click*='prenotaAppuntamento']")],
+    "btn_dettaglio": [("css", "button[ng-click*='dettaglioRicetta']")],
     "btn_load_more": [("css", "button[ng-click*='loadMoreRicette']")],
+    "modal_dettaglio_img": [("css", "form.dettaglio-ricetta img.img-responsive[src]")],
+    "modal_dettaglio_err": [("css", "form.dettaglio-ricetta .alert-warning")],
+    "modal_dettaglio_chiudi": [("css", "button[ng-click*='dettaglioRicettaCtrl.chiudi']")],
     # Legacy fallbacks (kept for backwards compatibility)
     "filtro_specialistiche": [("id", "specialisticheID")],
     "filtro_prescritte": [("id", "prescritteID")],
     "card_prenota": [("css", "a.cambia-visibilita[href*='prenotaonline']")],
+}
+
+# ------------------------------------------------------------------
+# FSE Document Detail — Official PDF download (/web/areaprivata/documenti/dettaglio/:nre)
+# ------------------------------------------------------------------
+FSE_DOCUMENTI = {
+    "dettaglio_url_template": (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/{codice}"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    ),
+    "stampa_promemoria_api": "/api/consulta/stampa/promemoria",
+    "btn_scarica": [("css", "button.dettaglio-documento__link-download")],
+    "confirm_dialog": [("css", "app-documenti-download-confirm-dialog")],
+    "confirm_btn_scarica": [
+        (
+            "css",
+            "app-documenti-download-confirm-dialog "
+            ".documenti-download-confirm-dialog__actions "
+            "button:not(.documenti-download-confirm-dialog__cancel)",
+        )
+    ],
 }
 
 # ------------------------------------------------------------------

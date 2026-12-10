@@ -921,6 +921,27 @@ def test_flow_request_approval_displays_old_appointment_and_anticipo():
     assert "in sostituzione di quello del 20/12/2026 14:00" in booking_msg
 
 
+def test_new_flow_ignores_stale_data_attuale_in_proposal():
+    monitor = {
+        "id": "new-visita",
+        "type": "new",
+        "data_attuale": "31/12/2026",
+        "criteri": {"data_dal": "10/12/2026", "data_a": "31/12/2026", "data_attuale": "31/12/2026"},
+    }
+    flow = DummyFlow(monitor, MagicMock(), MagicMock(), MagicMock(), MagicMock())
+    slot = Slot(datetime=datetime(2026, 12, 15, 9, 30))
+
+    flow.queue.create.return_value = "req-new"
+    flow.queue.wait_decision.return_value = {"cancelled": True, "reason": "user"}
+
+    res = flow._request_approval(slot)
+    assert "non confermata" in res
+    proposal_msg = flow.bot.notify_buttons.call_args_list[0][0][0]
+    assert "📅 Data: 15/12/2026 ore 09:30" in proposal_msg
+    assert "Appuntamento attuale" not in proposal_msg
+    assert "da sostituire" not in proposal_msg
+
+
 
 
 

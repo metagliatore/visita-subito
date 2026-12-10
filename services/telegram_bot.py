@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 import threading
 
 import httpx
@@ -1429,7 +1430,7 @@ class TelegramBot:
                   for i, r in scaricabili]
             kb.append([InlineKeyboardButton("❌ Chiudi", callback_data="ric:done")])
             await update.message.reply_text(
-                "🗂 Puoi scaricare il promemoria PDF delle ricette:",
+                "🗂 Puoi scaricare il promemoria delle ricette:",
                 reply_markup=InlineKeyboardMarkup(kb))
 
     async def _h_status(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1875,13 +1876,49 @@ class TelegramBot:
                 await q.message.reply_text(f"⚠️ Errore durante la creazione del file ICS per l'appuntamento #{idx + 1}: {e}")
 
     async def _scarica_ricetta(self, update, ricetta):
-        """Trigger prescription download (in bot's browser)."""
+        """Download prescription detail image (or legacy URL) and send it on Telegram."""
         q = update.callback_query
         link = (ricetta.get("link_download") or "")
         if not link:
             await q.answer("Nessun link download")
             return
-        # Extract URL from javascript:addCurrentPage('URL')
+
+        codice = ricetta.get("codice", "")
+        prest_1 = ", ".join((ricetta.get("prestazioni") or [])[:1])
+        label = f"{self._esc(codice)} · {self._esc(prest_1)}" if prest_1 else self._esc(codice)
+
+        is_fse_dettaglio = (
+            link.startswith(("prenotaonline:dettaglio:", "fse:documenti:dettaglio:"))
+            or "/web/areaprivata/documenti/dettaglio/" in link
+        )
+        if is_fse_dettaglio or (
+            self.controller
+            and hasattr(self.controller, "download_ricetta")
+            and not link.startswith(("http://", "https://", "javascript:"))
+        ):
+            try:
+                await q.edit_message_text("⬇️ Scarico il PDF ufficiale della ricetta dal Fascicolo Sanitario...")
+                file_path = await asyncio.to_thread(self.controller.download_ricetta, ricetta)
+                if file_path and Path(file_path).exists():
+                    caption = f"📄 {label}"
+                    with open(file_path, "rb") as f:
+                        if str(file_path).lower().endswith(".pdf"):
+                            await q.message.reply_document(document=f, caption=caption, parse_mode=ParseMode.HTML)
+                        else:
+                            try:
+                                await q.message.reply_photo(photo=f, caption=caption, parse_mode=ParseMode.HTML)
+                            except Exception:
+                                f.seek(0)
+                                await q.message.reply_document(document=f, caption=caption, parse_mode=ParseMode.HTML)
+                    await q.edit_message_text(f"✅ Ricetta scaricata e inviata.\n📄 {label}", parse_mode=ParseMode.HTML)
+                else:
+                    await q.edit_message_text("⚠️ Impossibile scaricare il promemoria della ricetta dal portale. Riprova con /ricette o verifica con /status.")
+            except Exception as e:  # noqa: BLE001
+                log.exception("Errore download ricetta %s: %s", codice, e)
+                await q.edit_message_text(f"⚠️ Errore durante il download della ricetta: {e}")
+            return
+
+        # Legacy FSE fallback: extract URL from javascript:addCurrentPage('URL')
         import re as _re
         m = _re.search(r"'([^']+)'", link)
         url = m.group(1) if m else link
@@ -1890,12 +1927,9 @@ class TelegramBot:
             driver = self.controller.browser.start()
             await q.edit_message_text("⬇️ Genero il file della ricetta...")
             driver.get(url)
-            # Wait and verify download has started (file goes to download dir)
             import time as _time
             _time.sleep(6)
-            await q.edit_message_text("✅ Download della ricetta avviato.\n"
-                                      f"📄 {self._esc(ricetta.get('codice',''))} · "
-                                      f"{self._esc(', '.join(ricetta.get('prestazioni', [])[:1]))}")
+            await q.edit_message_text(f"✅ Download della ricetta avviato.\n📄 {label}")
         except Exception as e:  # noqa: BLE001
             await q.answer(f"Errore download: {e}")
 

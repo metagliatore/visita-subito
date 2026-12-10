@@ -705,6 +705,113 @@ def test_get_appuntamenti_switches_to_appuntamenti_tab(monkeypatch):
     assert any("typeTabAppuntamenti" in s for s in scripts)
 
 
+def test_new_monitor_with_data_a_does_not_invent_data_attuale():
+    ctrl = MagicMock()
+    ctrl.paused = False
+    ctrl.store.get_monitors.return_value = []
+    ctrl.criteri_default.return_value = {"province": ["MILANO CITTA'"]}
+
+    mid = Controller.aggiungi_monitor(
+        ctrl,
+        tipo="new",
+        descrizione="VISITA ORTOPEDICA",
+        nre="0300A-4577571201",
+        criteri={"data_dal": "10/12/2026", "data_a": "31/12/2026"},
+    )
+    assert mid.startswith("new-VISITA-ORTOPEDICA-")
+    saved = ctrl.store.add_monitor.call_args[0][0]
+    assert "data_attuale" not in saved
+    assert "data_attuale" not in saved["criteri"]
+    ctrl.store.record_prenotazione.assert_not_called()
+
+    # Even if an old persisted new monitor had a stale data_attuale, status_text must ignore it
+    ctrl._flows = [MagicMock(mid=mid, type="new", search_strategy="first_match", criteri=saved["criteri"])]
+    ctrl.cfg.settings = {"session": {"max_idle_seconds": 3600}}
+    ctrl.login_bloccato = False
+    ctrl.login_in_corso = False
+    ctrl.polling_in_corso = False
+    ctrl.sess.session_valid = True
+    ctrl.sess.is_expired.return_value = False
+    ctrl._nome_leggibile = Controller._nome_leggibile
+    ctrl.store.get_monitors.return_value = [{**saved, "data_attuale": "31/12/2026"}]
+
+    status = Controller.status_text(ctrl)
+    assert "Appuntamento attuale" not in status
+    assert "Range: da 10/12/2026 a 31/12/2026" in status
+
+
+def test_download_ricetta_fse_ui_captures_pdf_blob(tmp_path, monkeypatch):
+    import base64
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+    ctrl = MagicMock()
+    ctrl._browser_lock = threading.RLock()
+    ctrl.assicura_sessione_attiva.return_value = True
+
+    mock_driver = MagicMock()
+    mock_driver.current_url = (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/0300A4577571201"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    )
+    fake_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
+    b64_pdf = "data:application/pdf;base64," + base64.b64encode(fake_pdf).decode("ascii")
+    # 1) wait UI ready -> "ready", 2) hook + click Scarica -> True, 3) confirm modal -> True, 4) captured blob -> b64_pdf
+    mock_driver.execute_script.side_effect = ["ready", True, True, b64_pdf]
+    ctrl.browser.start.return_value = mock_driver
+
+    ric = {
+        "codice": "0300A-4577571201",
+        "prestazioni": ["VISITA ORTOPEDICA"],
+        "link_download": mock_driver.current_url,
+    }
+    out = Controller.download_ricetta(ctrl, ric, out_dir=str(tmp_path))
+    assert out is not None
+    assert out.exists()
+    assert out.suffix == ".pdf"
+    assert out.read_bytes() == fake_pdf
+    mock_driver.get.assert_called_once_with(mock_driver.current_url)
+    # Confirm modal primary button selector is invoked
+    confirm_js = mock_driver.execute_script.call_args_list[2][0][0]
+    assert "app-documenti-download-confirm-dialog" in confirm_js
+
+
+def test_download_ricetta_fse_falls_back_to_stampa_promemoria_api(tmp_path, monkeypatch):
+    import base64
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+    ctrl = MagicMock()
+    ctrl._browser_lock = threading.RLock()
+    ctrl.assicura_sessione_attiva.return_value = True
+
+    mock_driver = MagicMock()
+    mock_driver.current_url = (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/0300A4656584026"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    )
+    # UI reports unavailable ('err') -> skips click flow and uses /api/consulta/stampa/promemoria
+    mock_driver.execute_script.return_value = "err"
+    fake_pdf = b"%PDF-1.7\nAPI_PDF_CONTENT\n%%EOF"
+    mock_driver.execute_async_script.return_value = base64.b64encode(fake_pdf).decode("ascii")
+    ctrl.browser.start.return_value = mock_driver
+
+    ric = {
+        "codice": "0300A-4656584026",
+        "prestazioni": ["VISITA OCULISTICA"],
+    }
+    out = Controller.download_ricetta(ctrl, ric, out_dir=str(tmp_path))
+    assert out is not None
+    assert out.suffix == ".pdf"
+    assert out.read_bytes() == fake_pdf
+    expected_url = (
+        "https://www.fascicolosanitario.regione.lombardia.it"
+        "/web/areaprivata/documenti/dettaglio/0300A4656584026"
+        "?fromTab=1&trackTuttiIDocumentiRicetteDownloadOutcome=1"
+    )
+    mock_driver.get.assert_called_once_with(expected_url)
+    assert mock_driver.execute_async_script.call_args[0][1] == "/api/consulta/stampa/promemoria"
+    assert mock_driver.execute_async_script.call_args[0][2] == "0300A4656584026"
 
 
 
