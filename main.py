@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 
 from core.config import Config, section, env_token, get_base_dir
 from services.scheduler import Controller
@@ -52,7 +53,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # Avvia la configurazione guidata se il file .env non esiste o se è forzata via argomenti
     from core.wizard import check_or_run_wizard
-    if not check_or_run_wizard(force=force_wizard):
+    user_config = get_base_dir() / "config" / "users.yaml"
+    wizard_ok = user_config.exists() and not force_wizard
+    if not wizard_ok:
+        wizard_ok = check_or_run_wizard(force=force_wizard)
+    if not wizard_ok:
         target_env = get_base_dir() / ".env"
         if force_wizard or not target_env.exists() or target_env.stat().st_size == 0:
             return 1
@@ -64,6 +69,49 @@ def main(argv: list[str] | None = None) -> int:
 
     from services.updater import check_and_log_startup_banner
     check_and_log_startup_banner(cfg, log)
+
+    from core.config import configs_for_users
+    try:
+        user_configs = configs_for_users(cfg) if isinstance(getattr(cfg, "users", None), list) else []
+    except ValueError as error:
+        log.error("Configurazione multi-utente non valida: %s", error)
+        return 1
+    if user_configs:
+        from services.telegram_bot import TelegramBot
+
+        controllers = []
+        profile_bots = {}
+        for user_id, user_cfg, data_dir in user_configs:
+            tg_cfg = user_cfg.settings["telegram"]
+            bot = TelegramBot(
+                token=tg_cfg["token"],
+                chat_id=tg_cfg["chat_id"],
+                chat_id_secondary=tg_cfg.get("chat_id_secondary", ""),
+            )
+            profile_bots.setdefault(tg_cfg["token"], []).append(bot)
+            controllers.append(Controller(user_cfg, bot, data_dir=data_dir))
+
+        for bots in profile_bots.values():
+            bots[0].configure_routes(bots)
+
+        log.info("Avvio di %d profili utente isolati", len(controllers))
+        threads = [
+            threading.Thread(
+                target=controller.run,
+                kwargs={"run_bot": run_bot},
+                name=f"user-{user_id}",
+                daemon=True,
+            )
+            for (user_id, _, _), controller in zip(user_configs, controllers)
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            for thread in threads:
+                thread.join()
+        except KeyboardInterrupt:
+            log.info("Arresto richiesto; chiusura dei profili in corso")
+        return 0
 
     # Detect interface mode: Telegram vs CLI Terminal
     ctrl_interface = os.environ.get("CONTROL_INTERFACE", "").strip().lower()

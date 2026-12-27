@@ -19,6 +19,20 @@ def test_get_debug_dir_custom_env(tmp_path, monkeypatch):
     assert custom_dir.exists()
 
 
+def test_salva_debug_dump_uses_profile_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEBUG_DUMP_DIR", str(tmp_path / "shared"))
+    profile_dir = tmp_path / "users" / "mario" / "debug"
+    mock_driver = MagicMock()
+    mock_driver.page_source = "<html>Profile</html>"
+
+    result = salva_debug_dump(mock_driver, tag="profile", dump_dir=profile_dir)
+
+    assert result is not None
+    assert Path(result["dir"]) == profile_dir
+    assert profile_dir.exists()
+    assert not (tmp_path / "shared").exists()
+
+
 def test_salva_debug_dump_success(tmp_path, monkeypatch):
     custom_dir = tmp_path / "debug_out"
     monkeypatch.setenv("DEBUG_DUMP_DIR", str(custom_dir))

@@ -6,6 +6,24 @@ import pytest
 from services.telegram_bot import TelegramBot
 
 
+def test_shared_bot_routes_chat_to_isolated_profile():
+    mario = TelegramBot("shared-token", "100")
+    laura = TelegramBot("shared-token", "200")
+    laura._h_help = AsyncMock()
+    mario.configure_routes([mario, laura])
+
+    update = MagicMock()
+    update.effective_chat.id = 200
+    handler = mario._route_handler(mario._h_help)
+
+    asyncio.run(handler(update, MagicMock()))
+
+    laura._h_help.assert_awaited_once()
+    assert laura._h_help.await_args.args[0] is update
+    assert mario._polling_enabled is True
+    assert laura._polling_enabled is False
+
+
 def test_telegram_esc():
     assert TelegramBot._esc("Mario & Luigi") == "Mario &amp; Luigi"
     assert TelegramBot._esc("<div>Test</div>") == "&lt;div&gt;Test&lt;/div&gt;"

@@ -9,6 +9,7 @@ screenshots/
 .env
 .env.*
 !.env.example
+config/users.yaml
 .idea/
 *.swp
 .DS_Store

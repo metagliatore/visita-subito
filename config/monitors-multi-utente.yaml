@@ -1,0 +1,48 @@
+# Esempio profili multi-utente.
+# Copiare in config/users.yaml (il file reale è escluso da Git).
+# Le persone possono condividere lo stesso token Telegram; chat di destinazione
+# e stato delle interazioni restano separati per profilo.
+#
+# Credenziali tramite environment, evitando di salvarle nel file:
+# USER_MARIO_SPID_USERNAME / USER_MARIO_SPID_PASSWORD
+# USER_LAURA_CIE_USERNAME / USER_LAURA_CIE_PASSWORD
+# USER_MARIO_TG_TOKEN / USER_MARIO_TG_CHAT_ID
+# USER_LAURA_TG_TOKEN / USER_LAURA_TG_CHAT_ID
+
+users:
+  - id: mario
+    auth:
+      method: spid
+      spid:
+        provider: sielte
+        otp_mode: notifica
+    telegram:
+      token: ""
+      chat_id: ""
+    monitors:
+      - id: mario-visita-esempio
+        enabled: false
+        type: new
+        ricetta: "DESCRIZIONE PRESTAZIONE"
+        criteri:
+          province: ["MILANO CITTA'"]
+          giorni: ["lun", "mar", "mer"]
+          fascia: ""
+
+  - id: laura
+    auth:
+      method: cie
+      cie:
+        mode: app
+    telegram:
+      token: ""
+      chat_id: ""
+    monitors:
+      - id: laura-visita-esempio
+        enabled: false
+        type: new
+        ricetta: "DESCRIZIONE PRESTAZIONE"
+        criteri:
+          province: ["MILANO PROVINCIA"]
+          giorni: ["mar", "gio", "ven"]
+          fascia: ""

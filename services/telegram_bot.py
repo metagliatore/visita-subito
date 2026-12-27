@@ -57,6 +57,9 @@ class TelegramBot:
         self.chat_ids = [c for c in (chat_id, chat_id_secondary) if c]
         self.app = None
         self.controller = None  # connected by main for /poll /status /relogin
+        self._route_bots = [self]
+        self._chat_routes = {str(chat_id): self for chat_id in self.chat_ids}
+        self._polling_enabled = True
         # monitor wizard state per chat
         self._wizard = {}  # chat_id -> snapshot for /monitora wizard
         self._appuntamenti_cache = {}  # chat_id -> list of appointment dicts from /appuntamenti
@@ -67,6 +70,30 @@ class TelegramBot:
         self._otp_value = None
         self._pending_otp = False
         self._received_otp = None
+
+    def configure_routes(self, bots: list["TelegramBot"]) -> None:
+        """Use one polling bot to route multiple isolated profile bots by chat."""
+        routes = {}
+        for bot in bots:
+            for chat_id in bot.chat_ids:
+                key = str(chat_id)
+                if key in routes:
+                    raise ValueError(f"La chat Telegram {key} è assegnata a più profili.")
+                routes[key] = bot
+        self._route_bots = bots
+        self._chat_routes = routes
+        for bot in bots:
+            bot._polling_enabled = bot is self
+
+    def _route_handler(self, handler):
+        async def dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE):
+            chat = update.effective_chat
+            target = self._chat_routes.get(str(chat.id)) if chat is not None else None
+            if target is None:
+                return
+            await getattr(target, handler.__name__)(update, context)
+
+        return dispatch
 
     # ---------- Application builder & HTTP client resilience ----------
     def _create_application_builder(self):
@@ -1964,8 +1991,11 @@ class TelegramBot:
                 log.warning("Errore invio messaggio di benvenuto Telegram all'avvio: %s", e)
 
     # ---------- run ----------
-    def run(self) -> None:
+    def run(self, threaded: bool = False) -> None:
         """Start bot polling (blocking; runs in a separate process/thread)."""
+        if not self._polling_enabled:
+            return
+
         from telegram import BotCommand
 
         async def _post_init(application: Application) -> None:
@@ -1991,7 +2021,8 @@ class TelegramBot:
             except Exception as e:  # noqa: BLE001
                 log.warning("Impossibile registrare i comandi su Telegram: %s", e)
 
-            await self._send_startup_welcome(application)
+            for bot in self._route_bots:
+                await bot._send_startup_welcome(application)
 
         async def _error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
             if isinstance(context.error, telegram.error.Conflict):
@@ -2003,25 +2034,30 @@ class TelegramBot:
 
         self.app = self._create_application_builder().post_init(_post_init).build()
         self.app.add_error_handler(_error_handler)
-        self.app.add_handler(CommandHandler("start", self._h_start))
-        self.app.add_handler(CommandHandler("status", self._h_status))
-        self.app.add_handler(CommandHandler("ricette", self._h_ricette))
-        self.app.add_handler(CommandHandler(["appuntamenti", "calendario", "ics"], self._h_appuntamenti))
-        self.app.add_handler(CommandHandler("poll", self._h_poll))
-        self.app.add_handler(CommandHandler("anticipa", self._h_anticipa))
-        self.app.add_handler(CommandHandler(["screenshot", "screen", "foto"], self._h_screenshot))
-        self.app.add_handler(CommandHandler(["pause", "pause_unpause"], self._h_pause))
-        self.app.add_handler(CommandHandler(["resume", "unpause"], self._h_resume))
-        self.app.add_handler(CommandHandler("monitora", self._h_monitora))
-        self.app.add_handler(CommandHandler("blacklist", self._h_blacklist))
-        self.app.add_handler(CommandHandler("stop", self._h_stop))
-        self.app.add_handler(CommandHandler(["version", "versione", "aggiornamenti", "update"], self._h_version))
-        self.app.add_handler(CommandHandler("bug", self._h_bug))
-        self.app.add_handler(CommandHandler(["dona", "donazione", "caffe", "coffee", "supporto"], self._h_dona))
-        self.app.add_handler(CommandHandler("help", self._h_help))
+        routed = self._route_handler
+        self.app.add_handler(CommandHandler("start", routed(self._h_start)))
+        self.app.add_handler(CommandHandler("status", routed(self._h_status)))
+        self.app.add_handler(CommandHandler("ricette", routed(self._h_ricette)))
+        self.app.add_handler(CommandHandler(["appuntamenti", "calendario", "ics"], routed(self._h_appuntamenti)))
+        self.app.add_handler(CommandHandler("poll", routed(self._h_poll)))
+        self.app.add_handler(CommandHandler("anticipa", routed(self._h_anticipa)))
+        self.app.add_handler(CommandHandler(["screenshot", "screen", "foto"], routed(self._h_screenshot)))
+        self.app.add_handler(CommandHandler(["pause", "pause_unpause"], routed(self._h_pause)))
+        self.app.add_handler(CommandHandler(["resume", "unpause"], routed(self._h_resume)))
+        self.app.add_handler(CommandHandler("monitora", routed(self._h_monitora)))
+        self.app.add_handler(CommandHandler("blacklist", routed(self._h_blacklist)))
+        self.app.add_handler(CommandHandler("stop", routed(self._h_stop)))
+        self.app.add_handler(CommandHandler(["version", "versione", "aggiornamenti", "update"], routed(self._h_version)))
+        self.app.add_handler(CommandHandler("bug", routed(self._h_bug)))
+        self.app.add_handler(CommandHandler(["dona", "donazione", "caffe", "coffee", "supporto"], routed(self._h_dona)))
+        self.app.add_handler(CommandHandler("help", routed(self._h_help)))
         # Inline buttons (wizard /monitora and replies)
-        self.app.add_handler(CallbackQueryHandler(self._h_callback))
+        self.app.add_handler(CallbackQueryHandler(routed(self._h_callback)))
         # Any non-command message -> chat info (for setup / commands)
-        self.app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._h_echo_chat))
+        self.app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, routed(self._h_echo_chat)))
         log.info("Bot Telegram avviato")
-        self.app.run_polling()
+        if threaded:
+            # Python only permits installing signal handlers from the main thread.
+            self.app.run_polling(stop_signals=None)
+        else:
+            self.app.run_polling()

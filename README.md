@@ -242,6 +242,40 @@ CHECK_UPDATES=true
 TG_STARTUP_NOTIFICATION=true
 ```
 
+### Multi-utente: profili SPID/CIE e Telegram separati
+
+Per eseguire più identità sanitarie nello stesso processo, copiare
+`config/monitors-multi-utente.yaml` in `config/users.yaml` e creare un profilo per
+persona. Ogni profilo contiene il proprio blocco `auth`, le proprie ricette/monitor
+e la propria chat Telegram destinataria. I profili possono condividere lo stesso
+token del bot: viene avviato un solo poller e i comandi/callback vengono instradati
+alla persona associata alla chat. Le chat destinatarie (incluse quelle secondarie)
+non possono essere condivise tra profili.
+
+Le credenziali SPID/CIE e i token possono essere forniti tramite variabili
+ambiente specifiche del profilo (ID `mario` nell'esempio):
+
+```env
+USER_MARIO_SPID_USERNAME=...
+USER_MARIO_SPID_PASSWORD=...
+# Il token può essere lo stesso per tutti i profili
+USER_MARIO_TG_TOKEN=...
+USER_MARIO_TG_CHAT_ID=...
+```
+
+Per CIE usare `USER_MARIO_CIE_USERNAME` e `USER_MARIO_CIE_PASSWORD`. Anche le altre
+variabili supportate possono essere specificate con il prefisso del profilo, ad
+esempio `USER_MARIO_AUTH_METHOD`, `USER_MARIO_SPID_PROVIDER`,
+`USER_MARIO_SPID_OTP_MODE` e `USER_MARIO_CIE_MODE`. Le variabili profilo-specifiche
+prevalgono sui valori YAML; le variabili globali SPID/CIE/Telegram non vengono
+riutilizzate dai profili, per non assegnare accidentalmente un'identità o una chat
+alla persona sbagliata.
+
+Ogni profilo avvia un browser/controller autonomo. Cookie SPID/CIE, stato delle
+prenotazioni, blacklist, richieste di approvazione e dump di debug sono salvati in
+`data/users/<id>/`, quindi non vengono condivisi con gli altri profili. Il file
+reale `config/users.yaml` è escluso da Git; non inserirvi credenziali nel repository.
+
 ### 4. Avvio del container
 Avvia il container in background:
 

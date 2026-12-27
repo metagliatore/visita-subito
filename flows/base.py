@@ -29,12 +29,14 @@ class Flow:
     type = "base"
 
     def __init__(self, monitor: dict, browser: Browser,
-                 queue: ApprovalQueue, bot: TelegramBot, store: Store):
+                 queue: ApprovalQueue, bot: TelegramBot, store: Store,
+                 debug_dir: str | None = None):
         self.monitor = monitor
         self.browser = browser
         self.queue = queue
         self.bot = bot
         self.store = store
+        self.debug_dir = debug_dir
         self.criteri = dict(monitor.get("criteri", {}))
         if monitor.get("type") != "new" and monitor.get("data_attuale") and not self.criteri.get("data_attuale"):
             self.criteri["data_attuale"] = monitor["data_attuale"]
@@ -437,7 +439,7 @@ class Flow:
         """
         from core.debug import salva_debug_dump
         d = getattr(self, "driver", None) or getattr(self.browser, "driver", None)
-        dump = salva_debug_dump(d, tag=name, prefix=self.mid)
+        dump = salva_debug_dump(d, tag=name, prefix=self.mid, dump_dir=self.debug_dir)
         if dump and (invia_telegram or "errore_prenotazione" in name or "conferma_errore" in name):
             png_p = dump.get("png_path")
             if png_p and getattr(self, "bot", None) is not None:

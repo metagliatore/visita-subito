@@ -18,9 +18,9 @@ log = logging.getLogger(__name__)
 DEFAULT_DEBUG_DIR = "data/debug"
 
 
-def get_debug_dir() -> Path:
+def get_debug_dir(configured_dir: str | Path | None = None) -> Path:
     """Returns the debug directory configured via env (DEBUG_DUMP_DIR) or default."""
-    d = os.environ.get("DEBUG_DUMP_DIR", "").strip() or DEFAULT_DEBUG_DIR
+    d = configured_dir or os.environ.get("DEBUG_DUMP_DIR", "").strip() or DEFAULT_DEBUG_DIR
     p = Path(d)
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -30,6 +30,7 @@ def salva_debug_dump(
     driver: Any,
     tag: str = "error",
     prefix: str = "",
+    dump_dir: str | Path | None = None,
 ) -> Optional[dict]:
     """Saves a PNG screenshot and HTML source of the current page.
 
@@ -44,7 +45,7 @@ def salva_debug_dump(
     if driver is None:
         return None
     try:
-        dump_dir = get_debug_dir()
+        dump_dir = get_debug_dir(dump_dir)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         safe_tag = re.sub(r"[^A-Za-z0-9_\-]+", "_", tag).strip("_") or "dump"
         if prefix:
