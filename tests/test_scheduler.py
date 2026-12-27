@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 import pytest
 
+from core.config import Config
 from services.scheduler import Controller
 
 
@@ -13,6 +14,29 @@ def test_nome_leggibile():
     assert "VISITA-CARDIOLOGICA" in nome1
     assert "prenotazione" in nome1
     assert "vedi" not in nome1
+
+
+def test_controller_profile_persistence_is_isolated(tmp_path):
+    controllers = []
+    for user_id in ("mario", "laura"):
+        profile_dir = tmp_path / user_id
+        cfg = Config(settings={
+            "auth": {"method": "manual"},
+            "session": {"cookie_files": str(profile_dir / "cookies")},
+            "debug": {"dump_dir": str(profile_dir / "debug")},
+        })
+        controller = Controller(cfg, bot=MagicMock(), data_dir=profile_dir)
+        controllers.append(controller)
+
+    first, second = controllers
+    assert first.sess.cookie_dir == tmp_path / "mario" / "cookies"
+    assert second.sess.cookie_dir == tmp_path / "laura" / "cookies"
+    assert first.store.path == tmp_path / "mario" / "state.json"
+    assert second.store.path == tmp_path / "laura" / "state.json"
+    assert first.queue.path == tmp_path / "mario" / "approval.json"
+    assert second.queue.path == tmp_path / "laura" / "approval.json"
+    assert first.debug_dir == str(tmp_path / "mario" / "debug")
+    assert second.debug_dir == str(tmp_path / "laura" / "debug")
 
     # Reschedule monitor type
     mon2 = {"ricetta": "VISITA DERMATOLOGICA", "type": "reschedule"}

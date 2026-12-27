@@ -47,10 +47,15 @@ def _decode_pdf_payload(raw_val) -> bytes | None:
 
 
 class Controller:
-    def __init__(self, cfg: Config, bot):
+    def __init__(self, cfg: Config, bot, data_dir=None):
         self.cfg = cfg
         self.bot = bot
         self.ui = bot
+        self.profile_mode = data_dir is not None
+        self.data_dir = Path_like(data_dir or "data")
+        self.debug_dir = (
+            cfg.settings.get("debug", {}).get("dump_dir") if data_dir is not None else None
+        )
         bot.controller = self
 
         br = cfg.settings.get("browser", {})
@@ -77,11 +82,11 @@ class Controller:
         except Exception:  # noqa: BLE001
             timeout_seconds = a.get("timeout_seconds", 600)
         self.queue = ApprovalQueue(
-            Path_like("data/approval.json"),
+            self.data_dir / "approval.json",
             timeout_seconds=timeout_seconds,
             discard_on_timeout=a.get("discard_on_timeout", True),
         )
-        self.store = Store(Path_like("data/state.json"))
+        self.store = Store(self.data_dir / "state.json")
 
         self._flows = []
         self._stop = threading.Event()
@@ -89,7 +94,10 @@ class Controller:
         self._login_lock = threading.Lock()
         self._browser_lock = threading.RLock()
         from core.auth import AuthConfig, get_auth_provider
-        self.auth_config = AuthConfig.from_settings_and_env(cfg.settings)
+        self.auth_config = AuthConfig.from_settings_and_env(
+            cfg.settings,
+            env_prefix=cfg.settings.get("_env_prefix", ""),
+        )
         self.auth_provider = get_auth_provider(self.auth_config)
         self._build_flows()
         # --- login retries ---
@@ -124,7 +132,10 @@ class Controller:
                     self.store.mark_action(m["id"], "idle", "riarmo all'avvio")
             else:
                 cls = FLOW_TYPES.get(m.get("type", "new"), NewBookingFlow)
-            self._flows.append(cls(m, self.browser, self.queue, self.bot, self.store))
+            self._flows.append(cls(
+                m, self.browser, self.queue, self.bot, self.store,
+                debug_dir=self.debug_dir,
+            ))
 
         if not self._flows and getattr(self, "paused", False) is True:
             log.info("Nessun monitor configurato all'avvio: reset automatico della pausa")
@@ -244,7 +255,7 @@ class Controller:
     def _dump_pagina_per_debug(self, name, driver):
         """Save a dump of current page for debugging."""
         from core.debug import salva_debug_dump
-        return salva_debug_dump(driver, tag=name)
+        return salva_debug_dump(driver, tag=name, dump_dir=self.debug_dir)
 
     def cattura_screenshot(self, tag: str = "richiesta_utente", prefix: str = "tg") -> dict:
         """Cattura uno screenshot istantaneo del portale con priorità, senza interrompere i flussi in corso.
@@ -271,7 +282,7 @@ class Controller:
         from datetime import datetime
         from core.debug import get_debug_dir
 
-        dump_dir = get_debug_dir()
+        dump_dir = get_debug_dir(self.debug_dir)
         ts_file = datetime.now().strftime("%Y%m%d_%H%M%S")
         ts_readable = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
         ref_id = f"{ts_file}_{prefix}_{tag}"
@@ -771,7 +782,10 @@ class Controller:
         if tipo == "reschedule" and data_att:
             self.store.record_prenotazione(mid, nre, data_att, {"prestazione": descrizione})
             self.store.mark_action(mid, "idle", "monitor reschedule pronto")
-        self._flows.append(FLOW_TYPES[tipo](monitor, self.browser, self.queue, self.bot, self.store))
+        self._flows.append(FLOW_TYPES[tipo](
+            monitor, self.browser, self.queue, self.bot, self.store,
+            debug_dir=self.debug_dir,
+        ))
 
         # If monitoring was paused, starting a new monitor automatically resets pause
         if getattr(self, "paused", False) is True:
@@ -860,7 +874,10 @@ class Controller:
 
         # Recreate corresponding flow in self._flows
         self._flows = [f for f in self._flows if f.mid != monitor_id]
-        self._flows.append(RescheduleFlow(mon, self.browser, self.queue, self.bot, self.store))
+        self._flows.append(RescheduleFlow(
+            mon, self.browser, self.queue, self.bot, self.store,
+            debug_dir=self.debug_dir,
+        ))
         if getattr(self, "paused", False) is True:
             log.info("[%s] Monitor convertito in reschedule: reset automatico della pausa del polling", monitor_id)
             self.resume()
@@ -1210,7 +1227,7 @@ class Controller:
             log.warning("login fallito: %s", e)
             driver = getattr(self.browser, "driver", None)
             from core.debug import salva_debug_dump
-            dump = salva_debug_dump(driver, tag="login_fallito")
+            dump = salva_debug_dump(driver, tag="login_fallito", dump_dir=self.debug_dir)
             dump_msg = f"\n\n{dump['message']}" if dump else ""
             desc = getattr(self.auth_config, "describe", lambda: "Autenticazione")()
             self.bot.notify(f"❌ Login fallito ({desc}): {e}{dump_msg}")
@@ -1332,7 +1349,10 @@ class Controller:
                     mon_stored = next((m for m in self.store.get_monitors() if m.get("id") == f.mid), None)
                     if mon_stored and mon_stored.get("type") and mon_stored.get("type") != f.type and mon_stored.get("type") in FLOW_TYPES:
                         log.info("[%s] Tipo monitor variato nello store (%s -> %s): ricreo il flusso", f.mid, f.type, mon_stored["type"])
-                        f = FLOW_TYPES[mon_stored["type"]](mon_stored, self.browser, self.queue, self.bot, self.store)
+                        f = FLOW_TYPES[mon_stored["type"]](
+                            mon_stored, self.browser, self.queue, self.bot, self.store,
+                            debug_dir=self.debug_dir,
+                        )
                         self._flows[i] = f
                     log.info("Polling %s (%s)", f.mid, f.type)
                     try:
@@ -1366,7 +1386,10 @@ class Controller:
         for t in threads:
             t.start()
         if run_bot:
-            self.bot.run()  # blocking
+            if self.profile_mode:
+                self.bot.run(threaded=True)
+            else:
+                self.bot.run()  # blocking
         else:
             log.info("Modalità poller-only (avvia il bot in un altro processo)")
             try:

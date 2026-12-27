@@ -93,6 +93,38 @@ def test_main_runs_cli_mode(tmp_path, monkeypatch):
         mock_ctl.run.assert_called_once_with(run_bot=False)
 
 
+def test_main_starts_profiles_with_one_shared_telegram_poller(tmp_path, monkeypatch):
+    from core.config import Config
+
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "users.yaml").write_text("users: []\n", encoding="utf-8")
+    monkeypatch.setattr(main, "get_base_dir", lambda: tmp_path)
+    cfg = Config(users=[
+        {"id": "mario", "auth": {"method": "spid"}, "telegram": {"token": "shared", "chat_id": "100"}},
+        {"id": "laura", "auth": {"method": "cie"}, "telegram": {"token": "shared", "chat_id": "200"}},
+    ])
+
+    with patch("main.setup_logging"), \
+         patch("core.wizard.check_or_run_wizard", return_value=True), \
+         patch("core.config.Config.load", return_value=cfg), \
+         patch("services.updater.check_and_log_startup_banner"), \
+         patch("main.Controller") as controller_class:
+        controllers = [MagicMock(), MagicMock()]
+        controller_class.side_effect = controllers
+
+        assert main.main(["--nobot"]) == 0
+
+    assert controller_class.call_count == 2
+    first_bot = controller_class.call_args_list[0].args[1]
+    second_bot = controller_class.call_args_list[1].args[1]
+    assert first_bot._polling_enabled is True
+    assert second_bot._polling_enabled is False
+    assert first_bot._chat_routes["100"] is first_bot
+    assert first_bot._chat_routes["200"] is second_bot
+    controllers[0].run.assert_called_once_with(run_bot=False)
+    controllers[1].run.assert_called_once_with(run_bot=False)
+
+
 def test_pyinstaller_spec_includes_all_local_modules():
     import ast
     root = Path(__file__).resolve().parent.parent

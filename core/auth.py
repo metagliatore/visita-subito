@@ -52,44 +52,41 @@ class AuthConfig:
         self.spid_otp_mode = (spid_otp_mode or "notifica").lower().strip()
 
     @classmethod
-    def from_settings_and_env(cls, settings: dict) -> "AuthConfig":
+    def from_settings_and_env(cls, settings: dict, env_prefix: str = "") -> "AuthConfig":
         auth_sec = settings.get("auth", {})
         spid_sec = auth_sec.get("spid", {})
         cie_sec = auth_sec.get("cie", {})
 
-        method = os.environ.get("AUTH_METHOD") or auth_sec.get("method", "spid")
-        spid_provider = os.environ.get("SPID_PROVIDER") or spid_sec.get("provider", "sielte")
-        cie_mode = os.environ.get("CIE_MODE") or cie_sec.get("mode", "app")
-        spid_otp_mode = (os.environ.get("SPID_OTP_MODE") or
-                         os.environ.get("SIELTE_OTP_MODE") or
+        def env_value(name: str, *legacy_names: str) -> str:
+            names = (env_prefix + name,) if env_prefix else (name, *legacy_names)
+            return next((os.environ[key] for key in names if os.environ.get(key)), "")
+
+        method = env_value("AUTH_METHOD") or auth_sec.get("method", "spid")
+        spid_provider = env_value("SPID_PROVIDER") or spid_sec.get("provider", "sielte")
+        cie_mode = env_value("CIE_MODE") or cie_sec.get("mode", "app")
+        spid_otp_mode = (env_value("SPID_OTP_MODE", "SIELTE_OTP_MODE") or
                          spid_sec.get("otp_mode", "notifica"))
 
-        # SPID credentials with backwards compatibility for SIELTE_USERNAME
-        spid_user = (os.environ.get("SPID_USERNAME") or
-                     os.environ.get("SIELTE_USERNAME") or
-                     spid_sec.get("username", ""))
-        spid_pwd = (os.environ.get("SPID_PASSWORD") or
-                    os.environ.get("SIELTE_PASSWORD") or
-                    spid_sec.get("password", ""))
+        spid_user = env_value("SPID_USERNAME", "SIELTE_USERNAME") or spid_sec.get("username", "")
+        spid_pwd = env_value("SPID_PASSWORD", "SIELTE_PASSWORD") or spid_sec.get("password", "")
 
         # PosteID specific overrides
-        poste_mode = (os.environ.get("POSTE_MODE") or
-                      os.environ.get("SPID_POSTE_MODE") or
+        poste_mode = (env_value("POSTE_MODE", "SPID_POSTE_MODE") or
                       spid_sec.get("poste_mode") or
                       spid_sec.get("mode"))
         if spid_provider == "poste" and poste_mode:
             spid_otp_mode = poste_mode
 
-        poste_user = os.environ.get("POSTE_USERNAME") or spid_sec.get("poste_username")
-        poste_pwd = os.environ.get("POSTE_PASSWORD") or spid_sec.get("poste_password")
+        poste_user = env_value("POSTE_USERNAME") or spid_sec.get("poste_username")
+        poste_pwd = env_value("POSTE_PASSWORD") or spid_sec.get("poste_password")
         if spid_provider == "poste":
             if poste_user:
                 spid_user = poste_user
             if poste_pwd:
                 spid_pwd = poste_pwd
 
-        cie_user = os.environ.get("CIE_USERNAME") or cie_sec.get("username", "")
-        cie_pwd = os.environ.get("CIE_PASSWORD") or cie_sec.get("password", "")
+        cie_user = env_value("CIE_USERNAME") or cie_sec.get("username", "")
+        cie_pwd = env_value("CIE_PASSWORD") or cie_sec.get("password", "")
 
         return cls(
             method=method,
