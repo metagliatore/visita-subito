@@ -647,6 +647,10 @@ class Flow:
                 for card_txt in cards_data:
                     c_low = card_txt.lower()
                     if target_data in card_txt:
+                        # Same day but another time is a different appointment (e.g. the old one)
+                        orari = [o.zfill(5) for o in re.findall(r"\b\d{1,2}:\d{2}\b", card_txt)]
+                        if orari and slot.time_str not in orari:
+                            continue
                         if nre and nre in c_low:
                             log.info("[%s] Riscontro OK: data %s e NRE %s trovati (dopo %ds)",
                                      self.mid, target_data, nre, elapsed)
@@ -747,7 +751,12 @@ class Flow:
                 self.monitor["data_attuale"] = d_str
                 self.criteri["data_attuale"] = d_str
             self.store.mark_action(self.mid, "idle", "promosso a reschedule da /poll manuale")
-            action_state = "idle"
+            # This object still searches as a new booking: hand over to the reschedule flow
+            self.store.add_monitor(dict(self.monitor))
+            from flows.reschedule import RescheduleFlow
+            return RescheduleFlow(
+                self.monitor, self.browser, self.queue, self.bot, self.store
+            ).poll_once(manual=manual)
 
         # Check reschedule working days deadline (avoids penalties / malus ticket)
         data_attuale = (
@@ -1175,10 +1184,12 @@ class Flow:
         scaduta = decision.get("cancelled") and decision.get("reason") == "timeout"
         if decision.get("cancelled") or not decision.get("decision"):
             log.info("[%s] approvazione negata/scaduta", self.mid)
-            # Proposal timed out: update Telegram message removing buttons
-            if scaduta and inviati:
-                testo = f"{msg}\n\n⏳ Proposta scaduta: il tempo per rispondere è terminato, la disponibilità potrebbe non essere più valida."
-                self.bot.edit_message(testo, inviati)
+            # Proposal timed out: update Telegram message removing buttons.
+            # A timeout is not a rejection, even when the message never reached the user.
+            if scaduta:
+                if inviati:
+                    testo = f"{msg}\n\n⏳ Proposta scaduta: il tempo per rispondere è terminato, la disponibilità potrebbe non essere più valida."
+                    self.bot.edit_message(testo, inviati)
             else:
                 # Explicit user rejection: add slot (or entire day) to blacklist
                 azione = (decision.get("extra") or {}).get("azione", "deny")

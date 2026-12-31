@@ -24,6 +24,7 @@ from selenium.webdriver.common.by import By
 
 from core import selectors
 from flows.base import Flow
+from services.deadline import get_now, parse_appuntamento_datetime
 from services.matcher import Slot
 
 log = logging.getLogger(__name__)
@@ -37,7 +38,35 @@ class RescheduleFlow(Flow):
         self.sel = selectors.RESCHEDULE
         self.po = selectors.PRENOTAONLINE  # reuse availability list selectors
         self._appuntamento = self.monitor.get("appuntamento", self.monitor.get("ricetta", ""))
-        self.criteri = self.monitor.get("criteri", {})
+        # A booked "new" monitor runs here too and needs the same date limit
+        self.monitor["type"] = "reschedule"
+        self._allinea_data_attuale()
+
+    def _allinea_data_attuale(self) -> None:
+        """Keep the earliest known appointment date, so a slot can never postpone it.
+
+        The configuration may still hold the date from before a successful reschedule.
+        """
+        pren = self.store.get_prenotazione(self.mid)
+        booked = pren.get("data_ora") if isinstance(pren, dict) else None
+        current = self.monitor.get("data_attuale") or self.criteri.get("data_attuale")
+        booked_dt = parse_appuntamento_datetime(booked) if isinstance(booked, str) else None
+        # A past booking next to a configured date is a leftover of an older monitor
+        if current and booked_dt and booked_dt < get_now():
+            booked = None
+        known = [
+            d for d in (current, booked)
+            if isinstance(d, str) and parse_appuntamento_datetime(d)
+        ]
+        if known:
+            # Same day: the value that carries a time wins
+            self._set_data_attuale(min(known, key=lambda d: (
+                parse_appuntamento_datetime(d).date(), ":" not in d, parse_appuntamento_datetime(d),
+            )))
+
+    def _set_data_attuale(self, data_ora: str) -> None:
+        self.monitor["data_attuale"] = data_ora
+        self.criteri["data_attuale"] = data_ora
 
     @property
     def driver(self):
@@ -160,46 +189,31 @@ class RescheduleFlow(Flow):
         cod_clean = _re.sub(r"[^a-zA-Z0-9]", "", cod).lower() if cod else ""
 
         if search_terms or data_att:
+            cards = []
             for b in dettagli:
                 try:
                     card = b.find_element(By.XPATH, "ancestor::*[contains(@class,'appuntamento') or contains(@class,'app-unificato')][1]")
                     txt = (card.text or "").lower()
-                    txt_clean = _re.sub(r"[^a-zA-Z0-9]", "", txt)
-
-                    # 1) Deterministic match by NRE or appointment code (clean of dashes)
-                    if nre_clean and nre_clean in txt_clean:
-                        target = b
-                        log.info("[%s] Match card appuntamento per NRE (%s)", self.mid, nre)
-                        break
-                    if cod_clean and cod_clean in txt_clean:
-                        target = b
-                        log.info("[%s] Match card appuntamento per codice (%s)", self.mid, cod)
-                        break
-
-                    # 2) Exact match by full term
-                    if any(st in txt for st in search_terms):
-                        target = b
-                        log.info("[%s] Match card appuntamento per termine completo", self.mid)
-                        break
-
-                    # 3) Match by significant keywords of the service
-                    if ric:
-                        parole = [w for w in _re.findall(r"\b[a-zA-Z]{4,}\b", ric.lower())
-                                  if w not in ("senza", "con", "della", "delle", "degli", "visita", "prima")]
-                        if parole and any(w in txt for w in parole):
-                            target = b
-                            log.info("[%s] Match card appuntamento per parole chiave (%s)", self.mid, parole)
-                            break
-
-                    # 4) Match by currently booked date
-                    if data_att:
-                        m_dt = _re.search(r"(\d{2}/\d{2}/\d{4})", data_att)
-                        if m_dt and m_dt.group(1) in txt:
-                            target = b
-                            log.info("[%s] Match card appuntamento per data attuale (%s)", self.mid, m_dt.group(1))
-                            break
+                    cards.append((b, txt, _re.sub(r"[^a-zA-Z0-9]", "", txt)))
                 except Exception:
                     continue
+
+            parole = [w for w in _re.findall(r"\b[a-zA-Z]{4,}\b", ric.lower())
+                      if w not in ("senza", "con", "della", "delle", "degli", "visita", "prima")]
+            m_dt = _re.search(r"(\d{2}/\d{2}/\d{4})", data_att)
+            # Each criterion is tried on every card before falling back to a weaker one
+            criteria = [
+                ("NRE", lambda txt, clean: bool(nre_clean) and nre_clean in clean),
+                ("codice", lambda txt, clean: bool(cod_clean) and cod_clean in clean),
+                ("termine completo", lambda txt, clean: any(st in txt for st in search_terms)),
+                ("parole chiave", lambda txt, clean: any(w in txt for w in parole)),
+                ("data attuale", lambda txt, clean: bool(m_dt) and m_dt.group(1) in txt),
+            ]
+            for label, matches in criteria:
+                target = next((b for b, txt, clean in cards if matches(txt, clean)), None)
+                if target is not None:
+                    log.info("[%s] Match card appuntamento per %s", self.mid, label)
+                    break
 
         if target is None:
             if len(dettagli) == 1 and not search_terms:
@@ -591,6 +605,7 @@ class RescheduleFlow(Flow):
             log.warning("ICS reschedule: %s", ex)
         # Store updated appointment in store
         try:
+            self._set_data_attuale(f"{slot.date_str} {slot.time_str}")
             self.store.record_prenotazione(
                 self.mid, info.codice or "",
                 f"{slot.date_str} {slot.time_str}",

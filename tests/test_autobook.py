@@ -440,7 +440,8 @@ def test_cerca_first_and_best_match_dispatch_autobook(monkeypatch):
 
 def test_autobook_eligibility_edge_cases():
     """Verify boundary conditions and edge cases in eligibility checks."""
-    now = datetime(2028, 2, 24, 10, 0)  # Leap year 2028
+    # Before 09:00: the free cancellation deadline of the 29th is on the 24th at 09:00
+    now = datetime(2028, 2, 24, 8, 0)  # Leap year 2028
 
     # Leap day test (Feb 29 is +5 days from Feb 24)
     leap_slot = DummySlot(datetime(2028, 2, 29, 9, 0))

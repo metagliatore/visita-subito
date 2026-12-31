@@ -315,7 +315,7 @@ Per tutelare l'utente da addebiti economici sanzionatori dovuti a spostamenti de
 
 ### 1. Calcolo rigoroso dei giorni lavorativi
 - **Esclusione dei fine settimana**: sabati e domeniche non vengono mai conteggiati come giorni lavorativi.
-- **Festività nazionali italiane**: il sistema esclude automaticamente tutte le festività civili e religiose nazionali (Capodanno, Epifania, 25 Aprile, 1° Maggio, 2 Giugno, Ferragosto, Tutti i Santi, Immacolata, Natale, Santo Stefano) e il **Lunedì dell'Angelo (Pasquetta)**, calcolato dinamicamente tramite algoritmo astronomico per qualsiasi anno solare.
+- **Festività nazionali italiane**: il sistema esclude automaticamente tutte le festività civili e religiose nazionali (Capodanno, Epifania, 25 Aprile, 1° Maggio, 2 Giugno, Ferragosto, San Francesco (4 ottobre, dal 2026), Tutti i Santi, Immacolata, Natale, Santo Stefano) e il **Lunedì dell'Angelo (Pasquetta)**, calcolato dinamicamente tramite algoritmo astronomico per qualsiasi anno solare.
 
 ### 2. Arresto preventivo automatico del monitor
 - Durante il ciclo di polling (`poll_once`), se mancano **meno di 3 giorni lavorativi** alla data della visita già prenotata (`data_attuale`), il monitor viene **arrestato immediatamente** e contrassegnato come `stopped_deadline`.
@@ -359,6 +359,7 @@ Quando la modalità è attiva, entra in gioco un vincolo di sicurezza fondamenta
 
 - **Slot con preavviso $\ge 5$ giorni**: il bot procede all'istante con la prenotazione senza attendere la risposta su Telegram, riproduce un segnale acustico prioritario e ti notifica subito la conferma con il riepilogo della visita e della vecchia data sostituita. Avrai giorni a sufficienza per consultare la tua agenda e, se l'orario o la sede non fossero comodi, disdire o spostare la visita in tutta serenità prima che scatti il termine di 3 giorni lavorativi.
 - **Slot con preavviso $< 5$ giorni (Fallback trasparente)**: se viene trovato un posto valido ma troppo vicino nel tempo (a meno di 5 giorni da oggi), il bot **non lo prenota in automatico per prudenza**, ma invia la consueta richiesta con bottoni interattivi (`Approva` / `Rifiuta`), spiegando che l'auto-booking è stato escluso per evitare il rischio di penale. Se sei disponibile puoi comunque approvarlo manualmente in un tap.
+- **Termine di disdetta già scaduto**: anche con un preavviso sufficiente in giorni, a ridosso di weekend e festività il termine dei 3 giorni lavorativi può essere già passato. Anche in questo caso il bot non prenota in automatico e chiede la tua approvazione.
 
 ### 3. Configurazione
 Puoi abilitare l'auto-booking e personalizzare il margine di giorni nel file `.env`:

@@ -15,6 +15,7 @@ import logging
 import os
 import re
 from typing import Any
+from zoneinfo import ZoneInfo
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def italian_holidays(year: int) -> set[date]:
     """Return the set of official Italian national holidays for a given year."""
     easter = easter_date(year)
     pasquetta = easter + timedelta(days=1)
-    return {
+    holidays = {
         date(year, 1, 1),    # Capodanno
         date(year, 1, 6),    # Epifania
         pasquetta,           # Lunedì dell'Angelo
@@ -55,6 +56,9 @@ def italian_holidays(year: int) -> set[date]:
         date(year, 12, 25),  # Natale
         date(year, 12, 26),  # Santo Stefano
     }
+    if year >= 2026:
+        holidays.add(date(year, 10, 4))  # San Francesco (L. 151/2025)
+    return holidays
 
 
 def is_working_day(d: date) -> bool:
@@ -139,8 +143,11 @@ def calculate_reschedule_deadline(app_dt: datetime, min_working_days: int = 3) -
 
 
 def get_now() -> datetime:
-    """Return current datetime. Useful for mocking in tests."""
-    return datetime.now()
+    """Return the current Italian time (naive), whatever the server timezone is.
+
+    Useful for mocking in tests.
+    """
+    return datetime.now(ZoneInfo("Europe/Rome")).replace(tzinfo=None)
 
 
 def check_reschedule_deadline(
@@ -339,6 +346,14 @@ def check_autobook_eligibility(
         return True, delta_days, "Controllo giorni minimi auto-booking disabilitato."
 
     if delta_days >= min_days:
+        # Enough calendar days is not enough around weekends and holidays
+        min_working_days = get_reschedule_min_working_days()
+        if min_working_days > 0:
+            deadline = calculate_reschedule_deadline(slot_dt, min_working_days)
+            if curr_now >= deadline:
+                return False, delta_days, (
+                    f"Il termine per disdire senza penale è già scaduto ({deadline:%d/%m/%Y alle %H:%M})."
+                )
         msg = f"Slot a {delta_days} giorni di distanza (soglia minima: {min_days} giorni)."
         return True, delta_days, msg
 

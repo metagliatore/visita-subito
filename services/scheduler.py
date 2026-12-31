@@ -1347,11 +1347,14 @@ class Controller:
                     if hasattr(self.store, "is_disabled") and self.store.is_disabled(f.mid) is True:
                         log.debug("[%s] Monitor disabilitato: salto ciclo", f.mid)
                         continue
-                    # Synchronize flow if monitor type changed in store (e.g. promoted to reschedule)
+                    # Synchronize flow if the monitor was promoted to reschedule in store.
+                    # Never the other way round: a booked monitor must not book again.
                     mon_stored = next((m for m in self.store.get_monitors() if m.get("id") == f.mid), None)
-                    if mon_stored and mon_stored.get("type") and mon_stored.get("type") != f.type and mon_stored.get("type") in FLOW_TYPES:
-                        log.info("[%s] Tipo monitor variato nello store (%s -> %s): ricreo il flusso", f.mid, f.type, mon_stored["type"])
-                        f = FLOW_TYPES[mon_stored["type"]](mon_stored, self.browser, self.queue, self.bot, self.store)
+                    # The class tells how the flow really searches: a promoted one still has the old class
+                    if mon_stored and mon_stored.get("type") == "reschedule" \
+                            and getattr(type(f), "type", f.type) != "reschedule":
+                        log.info("[%s] Tipo monitor variato nello store (-> reschedule): ricreo il flusso", f.mid)
+                        f = FLOW_TYPES["reschedule"](mon_stored, self.browser, self.queue, self.bot, self.store)
                         self._flows[i] = f
                     log.info("Polling %s (%s)", f.mid, f.type)
                     try:
