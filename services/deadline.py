@@ -101,8 +101,8 @@ def parse_appuntamento_datetime(val: Any) -> datetime | None:
     if not d_obj:
         return None
 
-    # Match time HH:MM or HH:MM:SS
-    t_match = re.search(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b", raw)
+    # Match time HH:MM or HH:MM:SS (no word boundaries: the portal glues the time to the next label)
+    t_match = re.search(r"(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?(?!\d)", raw)
     if t_match:
         h = int(t_match.group(1))
         m = int(t_match.group(2))

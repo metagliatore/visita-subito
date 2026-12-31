@@ -219,7 +219,8 @@ def match_slot(slot: Slot, criteri: dict) -> tuple[bool, str]:
                         break
                     except Exception:
                         pass
-            t_match = re.search(r"\b(\d{1,2}:\d{2})\b", raw)
+            # No word boundaries: the portal glues the time to the next label.
+            t_match = re.search(r"(?<!\d)(\d{1,2}:\d{2})(?!\d)", raw)
             t_str = _norm_time(t_match.group(1)) if t_match else None
             return d_obj, t_str
 

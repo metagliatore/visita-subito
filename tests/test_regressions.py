@@ -385,3 +385,20 @@ def test_reschedule_updates_monitor_code_when_portal_returns_new_code(tmp_path):
 
     assert store.get_prenotazione("r")["codice"] == "COD-NEW"
     assert flow.monitor["codice_appuntamento"] == "COD-NEW"
+
+
+def test_matcher_reads_glued_time_in_data_attuale():
+    ok, _ = match_slot(
+        Slot(datetime=datetime(2099, 6, 4, 15, 0)),
+        {"data_attuale": "04/06/2099 - 09:00Azienda:ASST"},
+    )
+    assert ok is False
+
+
+def test_deadline_reads_glued_time_in_data_attuale():
+    from services.deadline import parse_appuntamento_datetime
+
+    assert parse_appuntamento_datetime("04/06/2099 - 09:00Azienda:ASST") == datetime(2099, 6, 4, 9, 0)
+    assert check_reschedule_deadline(
+        "14/01/2027 - 10:00Azienda:ASST", now=datetime(2027, 1, 11, 10, 30)
+    )[0] is True
