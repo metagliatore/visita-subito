@@ -115,7 +115,8 @@ class Flow:
           dates before today, which would block search)
         """
         import datetime as _dt
-        oggi = _dt.date.today()
+        from services.deadline import get_now
+        oggi = get_now().date()
         val = criteri.get("data_dal")
         if val:
             if hasattr(val, "strftime"):

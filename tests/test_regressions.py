@@ -412,3 +412,18 @@ def test_same_day_booking_without_time_is_kept_by_reschedule(tmp_path):
         flow = _reschedule_flow({"id": "r", "ricetta": "VISITA", "data_attuale": "20/07/2099 10:00"}, store)
 
     assert flow.criteri["data_attuale"] == "15/06/2099"
+
+
+def test_data_dal_effettiva_uses_italian_date_on_a_utc_server(monkeypatch):
+    from flows.base import Flow
+
+    class UtcServerClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            utc = datetime.fromisoformat("2027-01-10T23:30:00+00:00")
+            return utc.astimezone(tz) if tz else utc.replace(tzinfo=None)
+
+    monkeypatch.setattr("services.deadline.datetime", UtcServerClock)
+
+    assert Flow._data_dal_effettiva({}) == "11/01/2027"
+    assert Flow._data_dal_effettiva({"data_dal": "10/01/2027"}) == "11/01/2027"
