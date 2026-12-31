@@ -647,8 +647,9 @@ class Flow:
                 for card_txt in cards_data:
                     c_low = card_txt.lower()
                     if target_data in card_txt:
-                        # Same day but another time is a different appointment (e.g. the old one)
-                        orari = [o.zfill(5) for o in re.findall(r"\b\d{1,2}:\d{2}\b", card_txt)]
+                        # Same day but another time is a different appointment (e.g. the old one).
+                        # No word boundaries: the portal glues the time to the next label.
+                        orari = [o.zfill(5) for o in re.findall(r"(?<!\d)\d{1,2}:\d{2}(?!\d)", card_txt)]
                         if orari and slot.time_str not in orari:
                             continue
                         if nre and nre in c_low:
@@ -750,6 +751,9 @@ class Flow:
             if d_str:
                 self.monitor["data_attuale"] = d_str
                 self.criteri["data_attuale"] = d_str
+            # The booking code identifies the right card among the existing appointments
+            if isinstance(pren, dict) and pren.get("codice"):
+                self.monitor["codice_appuntamento"] = pren["codice"]
             self.store.mark_action(self.mid, "idle", "promosso a reschedule da /poll manuale")
             # This object still searches as a new booking: hand over to the reschedule flow
             self.store.add_monitor(dict(self.monitor))

@@ -174,6 +174,10 @@ def test_reschedule_prefers_nre_over_a_shared_keyword():
         ("VISITA CARDIOLOGICA 04/06/2099 - 15:00", False),
         ("VISITA CARDIOLOGICA 04/06/2099 - 09:00", True),
         ("VISITA CARDIOLOGICA 04/06/2099 - 9:00", True),
+        # The portal glues the time to the following label
+        ("Data e ora:04/06/2099 - 15:00Azienda:ASST VISITA CARDIOLOGICA", False),
+        ("Data e ora:04/06/2099 - 09:00Azienda:ASST VISITA CARDIOLOGICA", True),
+        ("04/06/2099 - 09:00Presentarsi alle 08:45 VISITA CARDIOLOGICA", True),
     ],
 )
 def test_booking_confirmation_requires_the_same_time(card, confirmed):
@@ -201,6 +205,22 @@ def test_timed_out_proposal_is_never_blacklisted(tmp_path, sent, blacklisted):
     flow._request_approval(Slot(datetime=datetime(2099, 6, 4, 9, 0)))
 
     assert bool(store.get_blacklist("n")) is blacklisted
+
+
+def test_poll_promotion_targets_the_booked_appointment(tmp_path):
+    store = Store(tmp_path / "state.json")
+    store.record_prenotazione("n", "PREN-123", "10/01/2099 09:00")
+    store.mark_action("n", "done_pending_choice")
+    flow = NewBookingFlow(
+        {"id": "n", "type": "new", "ricetta": "VISITA", "criteri": {}},
+        MagicMock(), MagicMock(), MagicMock(), store,
+    )
+    flow._is_autenticato = MagicMock(return_value=True)
+
+    with patch.object(RescheduleFlow, "poll_once"):
+        flow.poll_once(manual=True)
+
+    assert store.get_monitors()[0]["codice_appuntamento"] == "PREN-123"
 
 
 def _later_slot_accepted(flow):
