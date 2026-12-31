@@ -978,11 +978,19 @@ class Flow:
 
     def _gestisci_slot_trovato(self, match) -> str:
         """Route a discovered slot: either fast-track auto-booking or manual approval."""
-        from services.deadline import is_autobook_enabled, get_autobook_min_days, check_autobook_eligibility
+        from services.deadline import (
+            check_autobook_eligibility,
+            get_autobook_min_days,
+            get_reschedule_min_working_days,
+            is_autobook_enabled,
+        )
 
         if is_autobook_enabled(criteri=self.criteri):
             min_days = get_autobook_min_days(criteri=self.criteri)
-            is_eligible, delta_days, reason = check_autobook_eligibility(match, min_days=min_days)
+            min_working_days = get_reschedule_min_working_days(getattr(self.store, "cfg", None), self.criteri)
+            is_eligible, delta_days, reason = check_autobook_eligibility(
+                match, min_days=min_days, min_working_days=min_working_days
+            )
             if is_eligible:
                 log.info(
                     "[%s] Fast-Track Auto-Booking: slot %s ore %s a %d giorni (soglia minima: %d). Esecuzione immediata...",

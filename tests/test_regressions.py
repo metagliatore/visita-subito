@@ -114,10 +114,34 @@ def test_deadline_uses_italian_time_on_a_utc_server(monkeypatch):
 
 def test_autobook_refuses_slot_whose_cancellation_deadline_has_passed():
     eligible, _, reason = check_autobook_eligibility(
-        datetime(2027, 1, 5, 10, 0), min_days=5, now=datetime(2026, 12, 31, 2, 0)
+        datetime(2027, 1, 5, 10, 0), min_days=5, now=datetime(2026, 12, 31, 2, 0), min_working_days=3
     )
     assert eligible is False
     assert "30/12/2026" in reason
+
+
+@pytest.mark.parametrize(("min_working_days", "autobooked"), [(3, False), (2, True), (0, True)])
+def test_autobook_respects_monitor_reschedule_min_working_days(min_working_days, autobooked):
+    flow = NewBookingFlow(
+        {
+            "id": "n",
+            "type": "new",
+            "criteri": {
+                "auto_book": True,
+                "auto_book_min_days": 5,
+                "reschedule_min_working_days": min_working_days,
+            },
+        },
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(),
+    )
+    flow._esegui_autobook = MagicMock(return_value="auto")
+    flow._request_approval = MagicMock(return_value="manual")
+    slot = Slot(datetime=datetime(2027, 1, 5, 10, 0))
+
+    with patch("services.deadline.get_now", return_value=datetime(2026, 12, 31, 2, 0)):
+        result = flow._gestisci_slot_trovato(slot)
+
+    assert result == ("auto" if autobooked else "manual")
 
 
 def test_wizard_rejects_end_date_before_start_date():

@@ -311,6 +311,7 @@ def check_autobook_eligibility(
     slot_or_dt: Any,
     min_days: int = 5,
     now: datetime | None = None,
+    min_working_days: int | None = None,
 ) -> tuple[bool, int, str]:
     """Check if an appointment slot satisfies the minimum days threshold for auto-booking.
 
@@ -318,6 +319,8 @@ def check_autobook_eligibility(
         slot_or_dt: Slot object, datetime object, or date string.
         min_days: Minimum days notice required between now and slot date.
         now: Reference datetime (defaults to get_now()).
+        min_working_days: Working-days notice threshold for the free cancellation
+            deadline check (defaults to get_reschedule_min_working_days()).
 
     Returns:
         (is_eligible, delta_days, reason_message)
@@ -347,7 +350,8 @@ def check_autobook_eligibility(
 
     if delta_days >= min_days:
         # Enough calendar days is not enough around weekends and holidays
-        min_working_days = get_reschedule_min_working_days()
+        if min_working_days is None:
+            min_working_days = get_reschedule_min_working_days()
         if min_working_days > 0:
             deadline = calculate_reschedule_deadline(slot_dt, min_working_days)
             if curr_now >= deadline:
