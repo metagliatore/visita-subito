@@ -945,6 +945,7 @@ def test_h_callback_app_ics_generates_and_sends_document(tmp_path):
         assert "VISITA DERMATOLOGICA" in call_kwargs["caption"]
         assert "15/12/2026" in call_kwargs["caption"]
         assert "10:30" in call_kwargs["caption"]
+        assert "iPhone" in call_kwargs["caption"]
         assert call_kwargs["filename"] == "appuntamento_test.ics"
 
 

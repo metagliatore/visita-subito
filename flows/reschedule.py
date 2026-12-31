@@ -544,7 +544,7 @@ class RescheduleFlow(Flow):
     def _invia_riepilogo_dopo_modifica(self, slot, info=None):
         """Extract and send location + notes of confirmed appointment (+ ICS)."""
         from services.appuntamento import parse_conferma, parse_successo
-        from services.calendar import write_ics
+        from services.calendar import IPHONE_HINT, write_ics
         if info is None:
             info = parse_conferma(self.driver.page_source)
             info.data_ora = f"{slot.date_str} - {slot.time_str}" or info.data_ora
@@ -583,8 +583,8 @@ class RescheduleFlow(Flow):
             ics = write_ics(info, Path("data/ics"), vecchio_appuntamento=d_attuale)
             caption = f"📅 Evento calendario {info.data_ora}"
             if d_attuale:
-                caption += f"\n<i>(Include richiesta cancellazione precedente appuntamento del {d_attuale})</i>"
-            self.bot.send_file(str(ics), caption=caption)
+                caption += f"\n<i>(Include richiesta cancellazione precedente appuntamento del {d_attuale}. Se resta nel calendario, eliminalo manualmente.)</i>"
+            self.bot.send_file(str(ics), caption=f"{caption}\n{IPHONE_HINT}")
         except Exception as ex:  # noqa: BLE001
             log.warning("ICS reschedule: %s", ex)
         # Store updated appointment in store

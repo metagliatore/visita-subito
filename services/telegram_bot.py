@@ -1815,7 +1815,7 @@ class TelegramBot:
 
         from pathlib import Path
         from services.appuntamento import appuntamento_to_info
-        from services.calendar import write_ics
+        from services.calendar import IPHONE_HINT, write_ics
 
         target_items = []
         if arg == "all":
@@ -1849,6 +1849,7 @@ class TelegramBot:
                     lines.append(f"📍 Luogo: {self._esc(loc)}")
                 if info.codice:
                     lines.append(f"🎫 Codice: {self._esc(info.codice)}")
+                lines.append(IPHONE_HINT)
                 caption = "\n".join(lines)
 
                 send_doc = getattr(q.message, "reply_document", None)

@@ -32,7 +32,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from core import selectors
 from flows.base import Flow
 from services.appuntamento import parse_conferma, parse_successo
-from services.calendar import write_ics
+from services.calendar import IPHONE_HINT, write_ics
 from services.matcher import Slot
 from services.ricette import apri_tab_ricette
 
@@ -583,7 +583,7 @@ class NewBookingFlow(Flow):
         # --- generate and send calendar event .ics ---
         try:
             ics_path = write_ics(info, self._data_dir() / "ics")
-            cap = f"📅 Evento calendario appuntamento {info.data_ora}"
+            cap = f"📅 Evento calendario appuntamento {info.data_ora}\n{IPHONE_HINT}"
             self.bot.send_file(str(ics_path), caption=cap)
         except Exception as e:  # noqa: BLE001
             log.exception("generazione/invio .ics fallita: %s", e)
