@@ -402,3 +402,13 @@ def test_deadline_reads_glued_time_in_data_attuale():
     assert check_reschedule_deadline(
         "14/01/2027 - 10:00Azienda:ASST", now=datetime(2027, 1, 11, 10, 30)
     )[0] is True
+
+
+def test_same_day_booking_without_time_is_kept_by_reschedule(tmp_path):
+    store = Store(tmp_path / "state.json")
+    store.record_prenotazione("r", "COD", "15/06/2099")
+
+    with patch("flows.reschedule.get_now", return_value=datetime(2099, 6, 15, 10, 0)):
+        flow = _reschedule_flow({"id": "r", "ricetta": "VISITA", "data_attuale": "20/07/2099 10:00"}, store)
+
+    assert flow.criteri["data_attuale"] == "15/06/2099"

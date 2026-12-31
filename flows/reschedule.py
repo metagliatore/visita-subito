@@ -51,9 +51,13 @@ class RescheduleFlow(Flow):
         booked = pren.get("data_ora") if isinstance(pren, dict) else None
         current = self.monitor.get("data_attuale") or self.criteri.get("data_attuale")
         booked_dt = parse_appuntamento_datetime(booked) if isinstance(booked, str) else None
-        # A past booking next to a configured date is a leftover of an older monitor
-        if current and booked_dt and booked_dt < get_now():
-            booked = None
+        # A past booking next to a configured date is a leftover of an older monitor.
+        # When no time is stored, compare by date so a same-day booking is kept.
+        if current and booked_dt:
+            now = get_now()
+            is_past = (booked_dt < now) if ":" in booked else (booked_dt.date() < now.date())
+            if is_past:
+                booked = None
         known = [
             d for d in (current, booked)
             if isinstance(d, str) and parse_appuntamento_datetime(d)
