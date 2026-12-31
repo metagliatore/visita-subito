@@ -57,6 +57,7 @@ def test_reschedule_invia_riepilogo_generates_dual_vevent_ics(base_reschedule_fl
     flow.bot.send_file.assert_called_once()
     sent_path_str, sent_caption = flow.bot.send_file.call_args[0][0], flow.bot.send_file.call_args[1]["caption"]
     assert "Include richiesta cancellazione precedente appuntamento del 28/12/2026 11:00" in sent_caption
+    assert "iPhone" in sent_caption
 
     # 3. Read generated .ics content
     ics_file = Path(sent_path_str)
@@ -72,7 +73,7 @@ def test_reschedule_invia_riepilogo_generates_dual_vevent_ics(base_reschedule_fl
     assert f"UID:prenotazione-{old_timestamp}@fascicolosanitario.lombardia.it" in content
     assert "STATUS:CANCELLED" in content
     assert "SEQUENCE:1" in content
-    assert "DTSTART:20261228T110000" in content
+    assert "DTSTART;TZID=Europe/Rome:20261228T110000" in content
     assert "SUMMARY:Visita: Visita Cardiologica [SPOSTATA / ANNULLATA]" in content
 
     # Verify New Event Confirmation details
@@ -80,7 +81,7 @@ def test_reschedule_invia_riepilogo_generates_dual_vevent_ics(base_reschedule_fl
     assert f"UID:prenotazione-{new_timestamp}@fascicolosanitario.lombardia.it" in content
     assert "STATUS:CONFIRMED" in content
     assert "SEQUENCE:0" in content
-    assert "DTSTART:20261110T093000" in content
+    assert "DTSTART;TZID=Europe/Rome:20261110T093000" in content
     assert "SUMMARY:Visita: Visita Cardiologica" in content
 
     # 4. Verify recorded in store
@@ -117,7 +118,7 @@ def test_reschedule_fallback_data_attuale_from_criteri():
 
     content = Path(sent_path_str).read_text(encoding="utf-8")
     assert content.count("BEGIN:VEVENT") == 2
-    assert "DTSTART:20261215T140000" in content
+    assert "DTSTART;TZID=Europe/Rome:20261215T140000" in content
     assert "STATUS:CANCELLED" in content
 
 
@@ -147,7 +148,7 @@ def test_reschedule_fallback_data_attuale_from_store():
 
     content = Path(flow.bot.send_file.call_args[0][0]).read_text(encoding="utf-8")
     assert content.count("BEGIN:VEVENT") == 2
-    assert "DTSTART:20261222T083000" in content
+    assert "DTSTART;TZID=Europe/Rome:20261222T083000" in content
     assert "STATUS:CANCELLED" in content
 
 

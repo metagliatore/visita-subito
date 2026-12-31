@@ -40,13 +40,15 @@ def test_build_ics():
     assert "VERSION:2.0" in ics_text
     assert "BEGIN:VEVENT" in ics_text
     assert "UID:test-uid-123" in ics_text
-    assert "DTSTART:20261026T111500" in ics_text
-    assert "DTEND:20261026T120000" in ics_text
+    assert "DTSTART;TZID=Europe/Rome:20261026T111500" in ics_text
+    assert "DTEND;TZID=Europe/Rome:20261026T120000" in ics_text
     assert "SUMMARY:Visita: PRIMA VISITA OCULISTICA" in ics_text
     assert "NIGUARDA" in ics_text
     assert "PADIGLIONE 1" in ics_text
     # RFC 5545 compliance: VEVENT can have at most one DESCRIPTION property
-    assert ics_text.count("DESCRIPTION:") == 1
+    # (reminders carry their own, inside VALARM)
+    event_only = ics_text.split("BEGIN:VALARM")[0]
+    assert event_only.count("DESCRIPTION:") == 1
     assert "Note:" in ics_text
     assert "END:VEVENT" in ics_text
     assert "END:VCALENDAR" in ics_text
@@ -70,7 +72,7 @@ def test_build_ics_with_vecchio_appuntamento_datetime():
     # Verify cancellation block
     old_uid = f"prenotazione-{int(old_dt.timestamp())}@fascicolosanitario.lombardia.it"
     assert f"UID:{old_uid}" in ics_text
-    assert "DTSTART:20261228T110000" in ics_text
+    assert "DTSTART;TZID=Europe/Rome:20261228T110000" in ics_text
     assert "STATUS:CANCELLED" in ics_text
     assert "SEQUENCE:1" in ics_text
     assert "SUMMARY:Visita: VISITA CARDIOLOGICA [SPOSTATA / ANNULLATA]" in ics_text
@@ -80,7 +82,7 @@ def test_build_ics_with_vecchio_appuntamento_datetime():
     # Verify confirmation block for the new slot
     new_uid = f"prenotazione-{int(new_info.datetime.timestamp())}@fascicolosanitario.lombardia.it"
     assert f"UID:{new_uid}" in ics_text
-    assert "DTSTART:20261110T093000" in ics_text
+    assert "DTSTART;TZID=Europe/Rome:20261110T093000" in ics_text
     assert "STATUS:CONFIRMED" in ics_text
     assert "SEQUENCE:0" in ics_text
     assert "SUMMARY:Visita: VISITA CARDIOLOGICA" in ics_text
@@ -102,7 +104,7 @@ def test_build_ics_with_vecchio_appuntamento_string_and_custom_uid():
 
     assert ics_text.count("BEGIN:VEVENT") == 2
     assert f"UID:{custom_old_uid}" in ics_text
-    assert "DTSTART:20261228T110000" in ics_text
+    assert "DTSTART;TZID=Europe/Rome:20261228T110000" in ics_text
     assert "STATUS:CANCELLED" in ics_text
     assert "SEQUENCE:1" in ics_text
 
@@ -114,13 +116,13 @@ def test_build_ics_with_vecchio_appuntamento_info_and_dict():
 
     ics_from_info = build_ics(new_info, vecchio_appuntamento=old_info)
     assert ics_from_info.count("BEGIN:VEVENT") == 2
-    assert "DTSTART:20261130T140000" in ics_from_info
+    assert "DTSTART;TZID=Europe/Rome:20261130T140000" in ics_from_info
     assert "STATUS:CANCELLED" in ics_from_info
 
     old_dict = {"data_ora": "05/12/2026 16:30"}
     ics_from_dict = build_ics(new_info, vecchio_appuntamento=old_dict)
     assert ics_from_dict.count("BEGIN:VEVENT") == 2
-    assert "DTSTART:20261205T163000" in ics_from_dict
+    assert "DTSTART;TZID=Europe/Rome:20261205T163000" in ics_from_dict
 
 
 def test_build_ics_same_datetime_ignores_cancellation():
@@ -151,6 +153,86 @@ def test_build_cancellation_ics_standalone():
     unfolded = cancellation_text.replace("\r\n ", "")
     assert "10/11/2026 alle 09:30" in unfolded
     assert "END:VCALENDAR" in cancellation_text
+
+
+def _unfolded_lines(ics_text):
+    return ics_text.replace("\r\n ", "").split("\r\n")
+
+
+def test_text_values_are_escaped():
+    info = AppuntamentoInfo(
+        data_ora="10/11/2026 - 09:30",
+        prestazione="VISITA, CON ECG; CONTROLLO",
+        azienda="ASST NIGUARDA",
+        presentarsi_in="PADIGLIONE 1\r\nPIANO 2",
+        indirizzo="SCALA A\\B",
+        codice="ABC123",
+        note=["Portare tessera, impegnativa; referti"],
+    )
+    lines = _unfolded_lines(build_ics(info))
+
+    assert "SUMMARY:Visita: VISITA\\, CON ECG\\; CONTROLLO" in lines
+    assert "LOCATION:ASST NIGUARDA\\, PADIGLIONE 1\\nPIANO 2\\, SCALA A\\\\B" in lines
+    assert (
+        "DESCRIPTION:Codice prenotazione: ABC123\\n\\nNote:\\n"
+        "- Portare tessera\\, impegnativa\\; referti"
+    ) in lines
+
+
+def test_html_entities_from_portal_are_decoded():
+    info = AppuntamentoInfo(data_ora="10/11/2026 - 09:30", prestazione="ORL &amp; AUDIOLOGIA")
+
+    assert "SUMMARY:Visita: ORL & AUDIOLOGIA" in _unfolded_lines(build_ics(info))
+
+
+@pytest.mark.parametrize(
+    "ics_text",
+    [
+        build_ics(
+            AppuntamentoInfo(data_ora="10/11/2026 - 09:30", prestazione="È" * 100),
+            vecchio_appuntamento="28/12/2026 11:00",
+        ),
+        build_cancellation_ics("28/12/2026 11:00", prestazione="VISITA, ORL " * 10),
+    ],
+    ids=["publish", "cancel"],
+)
+def test_calendar_structure(ics_text):
+    assert ics_text.endswith("END:VCALENDAR\r\n")
+    assert "\n" not in ics_text.replace("\r\n", "")
+    assert all(len(line.encode("utf-8")) <= 75 for line in ics_text.split("\r\n"))
+
+    lines = _unfolded_lines(ics_text)
+    assert lines.count("BEGIN:VTIMEZONE") == 1
+    assert "TZID:Europe/Rome" in lines
+    assert lines.index("END:VTIMEZONE") < lines.index("BEGIN:VEVENT")
+    times = [line for line in lines if line.startswith(("DTSTART", "DTEND"))]
+    events = times[2:]  # the first two DTSTART belong to VTIMEZONE rules
+    assert events and all(";TZID=Europe/Rome:" in line for line in events)
+    assert all(line.endswith("Z") for line in lines if line.startswith("DTSTAMP"))
+
+
+def test_write_ics_keeps_crlf_line_endings_on_disk(tmp_path):
+    info = AppuntamentoInfo(data_ora="10/11/2026 - 09:30", prestazione="VISITA")
+
+    data = write_ics(info, out_dir=tmp_path).read_bytes()
+
+    assert b"\r\r\n" not in data
+    assert b"\n" not in data.replace(b"\r\n", b"")
+
+
+def test_only_confirmed_event_has_default_reminders():
+    info = AppuntamentoInfo(data_ora="10/11/2026 - 09:30", prestazione="VISITA, ORL")
+
+    lines = _unfolded_lines(build_ics(info, vecchio_appuntamento="28/12/2026 11:00"))
+
+    confirmed = lines.index("STATUS:CONFIRMED")
+    assert "BEGIN:VALARM" not in lines[:confirmed]
+    alarms = [lines[i:i + 5] for i, line in enumerate(lines) if line == "BEGIN:VALARM"]
+    assert alarms == [
+        ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Visita: VISITA\\, ORL", trigger, "END:VALARM"]
+        for trigger in ("TRIGGER:-P1D", "TRIGGER:-PT2H")
+    ]
+    assert lines[-4:] == ["END:VALARM", "END:VEVENT", "END:VCALENDAR", ""]
 
 
 def test_write_ics(tmp_path):

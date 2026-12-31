@@ -1,6 +1,7 @@
 """Calendar (.ics) generation for booked appointments."""
 from __future__ import annotations
 
+import html
 import logging
 import threading
 from datetime import datetime, timedelta
@@ -11,6 +12,33 @@ from services.appuntamento import AppuntamentoInfo
 from services.deadline import parse_appuntamento_datetime
 
 log = logging.getLogger(__name__)
+
+# Telegram on iOS may only preview .ics files: Apple Mail is the suggested way to import them
+IPHONE_HINT = "📱 iPhone: se non compare «Aggiungi al calendario», condividi il file via email a te stesso e aprilo con l'app Mail."
+
+# Appointments are in Lombardy, whatever the timezone of the server or phone
+_TZID = "Europe/Rome"
+_VTIMEZONE = [
+    "BEGIN:VTIMEZONE",
+    f"TZID:{_TZID}",
+    "BEGIN:DAYLIGHT",
+    "TZOFFSETFROM:+0100",
+    "TZOFFSETTO:+0200",
+    "TZNAME:CEST",
+    "DTSTART:19700329T020000",
+    "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+    "END:DAYLIGHT",
+    "BEGIN:STANDARD",
+    "TZOFFSETFROM:+0200",
+    "TZOFFSETTO:+0100",
+    "TZNAME:CET",
+    "DTSTART:19701025T030000",
+    "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+    "END:STANDARD",
+    "END:VTIMEZONE",
+]
+# One day and two hours before the appointment
+_REMINDER_TRIGGERS = ("-P1D", "-PT2H")
 
 
 def _fold(line: str, limit: int = 75) -> str:
@@ -33,6 +61,36 @@ def _fold(line: str, limit: int = 75) -> str:
 
 def _fmt_dt(dt: datetime) -> str:
     return dt.strftime("%Y%m%dT%H%M%S")
+
+
+def _dt_line(name: str, dt: datetime) -> str:
+    return f"{name};TZID={_TZID}:{_fmt_dt(dt)}"
+
+
+def _text_line(name: str, value: str) -> str:
+    """Build a folded TEXT property, escaped per RFC 5545 section 3.3.11."""
+    # Portal values are scraped from raw HTML and may still contain entities
+    text = html.unescape(value).replace("\r\n", "\n").replace("\r", "\n")
+    for char, escaped in (("\\", "\\\\"), (";", "\\;"), (",", "\\,"), ("\n", "\\n")):
+        text = text.replace(char, escaped)
+    return _fold(f"{name}:{text}")
+
+
+def _serialize(lines: list[str]) -> str:
+    return "\r\n".join(lines) + "\r\n"
+
+
+def _alarm_lines(summary: str) -> list[str]:
+    lines = []
+    for trigger in _REMINDER_TRIGGERS:
+        lines.extend([
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            _text_line("DESCRIPTION", summary),
+            f"TRIGGER:{trigger}",
+            "END:VALARM",
+        ])
+    return lines
 
 
 def _parse_old_dt(vecchio_appuntamento: Any) -> datetime | None:
@@ -73,12 +131,12 @@ def build_cancellation_event(
         "BEGIN:VEVENT",
         f"UID:{event_uid}",
         f"DTSTAMP:{dt_stamp}",
-        f"DTSTART:{_fmt_dt(old_dt)}",
-        f"DTEND:{_fmt_dt(old_end)}",
+        _dt_line("DTSTART", old_dt),
+        _dt_line("DTEND", old_end),
         "STATUS:CANCELLED",
         "SEQUENCE:1",
-        _fold(f"SUMMARY:{clean_summary} [SPOSTATA / ANNULLATA]"),
-        _fold(f"DESCRIPTION:Appuntamento precedente annullato o anticipato/posticipato al {new_dt_str} con VisitaSubito."),
+        _text_line("SUMMARY", f"{clean_summary} [SPOSTATA / ANNULLATA]"),
+        _text_line("DESCRIPTION", f"Appuntamento precedente annullato o anticipato/posticipato al {new_dt_str} con VisitaSubito."),
         "END:VEVENT",
     ]
     return lines
@@ -115,6 +173,7 @@ def build_ics(
         "PRODID:-//Fascicolo Sanitario Regione Lombardia//Prenotazioni Bot//IT",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
+        *_VTIMEZONE,
     ]
 
     # If rescheduling, add cancellation block for previous appointment
@@ -135,26 +194,26 @@ def build_ics(
         "BEGIN:VEVENT",
         f"UID:{event_uid}",
         f"DTSTAMP:{dt_stamp}",
-        f"DTSTART:{_fmt_dt(dt_start)}",
-        f"DTEND:{_fmt_dt(dt_end)}",
+        _dt_line("DTSTART", dt_start),
+        _dt_line("DTEND", dt_end),
         "STATUS:CONFIRMED",
         "SEQUENCE:0",
-        _fold(f"SUMMARY:{summary}"),
+        _text_line("SUMMARY", summary),
     ])
     if location:
-        lines.append(_fold(f"LOCATION:{location}"))
+        lines.append(_text_line("LOCATION", location))
     desc_parts = []
     if info.codice:
         desc_parts.append(f"Codice prenotazione: {info.codice}")
     if info.note:
-        notes = "\\n".join(f"- {n}" for n in info.note)
-        desc_parts.append(f"Note:\\n{notes}")
+        notes = "\n".join(f"- {n}" for n in info.note)
+        desc_parts.append(f"Note:\n{notes}")
     if desc_parts:
-        full_desc = "\\n\\n".join(desc_parts)
-        lines.append(_fold(f"DESCRIPTION:{full_desc}"))
+        lines.append(_text_line("DESCRIPTION", "\n\n".join(desc_parts)))
+    lines.extend(_alarm_lines(summary))
     lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
-    return "\r\n".join(lines)
+    return _serialize(lines)
 
 
 def build_cancellation_ics(
@@ -179,19 +238,20 @@ def build_cancellation_ics(
         "PRODID:-//Fascicolo Sanitario Regione Lombardia//Prenotazioni Bot//IT",
         "CALSCALE:GREGORIAN",
         "METHOD:CANCEL",
+        *_VTIMEZONE,
         "BEGIN:VEVENT",
         f"UID:{event_uid}",
         f"DTSTAMP:{dt_stamp}",
-        f"DTSTART:{_fmt_dt(old_dt)}",
-        f"DTEND:{_fmt_dt(dt_end)}",
+        _dt_line("DTSTART", old_dt),
+        _dt_line("DTEND", dt_end),
         "STATUS:CANCELLED",
         "SEQUENCE:1",
-        _fold(f"SUMMARY:{summary} [ANNULLATA]"),
-        _fold(f"DESCRIPTION:Appuntamento annullato o anticipato/posticipato al {new_dt_str} con VisitaSubito."),
+        _text_line("SUMMARY", f"{summary} [ANNULLATA]"),
+        _text_line("DESCRIPTION", f"Appuntamento annullato o anticipato/posticipato al {new_dt_str} con VisitaSubito."),
         "END:VEVENT",
         "END:VCALENDAR",
     ]
-    return "\r\n".join(lines)
+    return _serialize(lines)
 
 
 _ics_counter = 0
@@ -217,12 +277,12 @@ def write_ics(
             seq = _ics_counter
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         path = out_dir / f"appuntamento_{timestamp}_{seq}.ics"
-    path.write_text(
+    # Bytes keep the CRLF endings as they are (text mode doubles the CR on Windows)
+    path.write_bytes(
         build_ics(
             info,
             vecchio_appuntamento=vecchio_appuntamento,
             vecchio_uid=vecchio_uid,
-        ),
-        encoding="utf-8",
+        ).encode("utf-8")
     )
     return path
