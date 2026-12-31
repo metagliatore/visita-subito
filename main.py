@@ -27,6 +27,9 @@ def setup_logging(cfg: Config) -> None:
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
         handlers=[logging.StreamHandler()],
     )
+    # httpx logs request URLs at INFO level, and Telegram URLs carry the bot token
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     # Optional file logging
     logfile = lconf.get("file")
     if logfile:

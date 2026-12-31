@@ -720,7 +720,8 @@ def test_new_booking_flow_poll_once_manual_auto_promotes_done_pending_choice():
     flow.extract_slots = MagicMock(return_value=[])
 
     # A manual poll on monitor waiting choice must automatically promote to reschedule
-    flow.poll_once(manual=True)
+    with patch("services.deadline.get_now", return_value=datetime(2026, 11, 1, 10, 0)):
+        flow.poll_once(manual=True)
 
     assert flow.type == "reschedule"
     assert flow.monitor["type"] == "reschedule"

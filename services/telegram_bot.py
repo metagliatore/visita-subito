@@ -257,7 +257,7 @@ class TelegramBot:
             for cid in self.chat_ids:
                 try:
                     with open(path, "rb") as f:
-                        await app.bot.send_document(chat_id=cid, document=f, filename=path.split("/")[-1], caption=caption, parse_mode=ParseMode.HTML)
+                        await app.bot.send_document(chat_id=cid, document=f, filename=Path(path).name, caption=caption, parse_mode=ParseMode.HTML)
                 except Exception as e:  # noqa: BLE001
                     log.error("invio file TG a %s fallito: %s", cid, e)
 
@@ -306,7 +306,7 @@ class TelegramBot:
                     try:
                         with open(path, "rb") as f:
                             await app.bot.send_document(chat_id=cid, document=f,
-                                                        filename=path.split("/")[-1],
+                                                        filename=Path(path).name,
                                                         caption=caption, parse_mode=ParseMode.HTML,
                                                         reply_markup=kb)
                     except Exception as e2:  # noqa: BLE001
@@ -633,6 +633,10 @@ class TelegramBot:
                 reply_markup=self._cal_keyboard(giorno.year, giorno.month, sel=giorno.strftime("%Y-%m-%d")),
                 parse_mode=ParseMode.HTML)
         elif step == "range_a":
+            data_dal = wiz.get("data_dal")
+            if data_dal and giorno < _dt.datetime.strptime(data_dal, "%d/%m/%Y").date():
+                await q.answer(f"La data finale non può precedere il {data_dal}.", show_alert=True)
+                return
             wiz["data_a"] = giorno.strftime("%d/%m/%Y")
             self._wizard[chat_id] = wiz
             await self._chiedi_fascia(update, chat_id, wiz)
@@ -755,7 +759,7 @@ class TelegramBot:
     async def _h_callback(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle button clicks (monitoring wizard)."""
         if not self._autorizzato(update):
-            await update.answer("Non autorizzato")
+            await update.callback_query.answer("Non autorizzato")
             return
         q = update.callback_query
         data = q.data or ""
@@ -1758,18 +1762,27 @@ class TelegramBot:
 
         # 2. If waiting for fallback choice (notification vs OTP vs QR)
         if getattr(self, "_auth_event", None) is not None:
-            low = text.lower()
+            low = text.lower().strip()
+            # A typed code (6 or 8 digits) comes first: it may contain "1" or "2"
+            cleaned = text.replace(" ", "").replace("-", "").strip()
+            if cleaned.isdigit() and len(cleaned) in (6, 8):
+                self._auth_choice = "otp"
+                self._received_otp = cleaned
+                self._auth_event.set()
+                masked = cleaned[:2] + "****"
+                await update.message.reply_text(f"✅ Codice OTP ricevuto direttamente ({masked})! Procedo con l'accesso...")
+                return
             if any(k in low for k in ["qr", "qrcode", "codice qr", "foto"]):
                 self._auth_choice = "qr"
                 self._auth_event.set()
                 await update.message.reply_text("📲 Hai scelto: Mostra QR Code. Recupero l'immagine...")
                 return
-            elif any(k in low for k in ["notifica", "invia notifica", "push", "1"]):
+            elif low == "1" or any(k in low for k in ["notifica", "invia notifica", "push"]):
                 self._auth_choice = "notify"
                 self._auth_event.set()
                 await update.message.reply_text("📲 Hai scelto: Invia notifica push.")
                 return
-            elif any(k in low for k in ["otp", "codice", "sms", "app", "2"]):
+            elif low == "2" or any(k in low for k in ["otp", "codice", "sms", "app"]):
                 self._auth_choice = "otp"
                 self._auth_event.set()
                 await update.message.reply_text("🔢 Hai scelto: Immetti codice OTP. Inserisci il codice generato dall'app:")
@@ -1778,15 +1791,6 @@ class TelegramBot:
                 self._auth_choice = "cancel"
                 self._auth_event.set()
                 await update.message.reply_text("❌ Login annullato.")
-                return
-            # If user directly typed a numerical code (e.g. 6 or 8 digits)
-            cleaned = text.replace(" ", "").replace("-", "").strip()
-            if cleaned.isdigit() and len(cleaned) in (6, 8):
-                self._auth_choice = "otp"
-                self._received_otp = cleaned
-                self._auth_event.set()
-                masked = cleaned[:2] + "****"
-                await update.message.reply_text(f"✅ Codice OTP ricevuto direttamente ({masked})! Procedo con l'accesso...")
                 return
 
         # If user types /pause-unpause (dash is not recognized as standard command by Telegram)
