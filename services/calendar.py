@@ -8,10 +8,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from services.appuntamento import AppuntamentoInfo
-from services.deadline import parse_appuntamento_datetime
+from services.appuntamento import AppuntamentoInfo, parse_data_ora
 
 log = logging.getLogger(__name__)
+
+
+class UnreadableDateError(ValueError):
+    """Date or time are missing or invalid: an event must never be guessed."""
+
 
 # Telegram on iOS may only preview .ics files: Apple Mail is the suggested way to import them
 IPHONE_HINT = "📱 iPhone: se non compare «Aggiungi al calendario», condividi il file via email a te stesso e aprilo con l'app Mail."
@@ -106,10 +110,7 @@ def _parse_old_dt(vecchio_appuntamento: Any) -> datetime | None:
         if d_val:
             return _parse_old_dt(d_val)
     if isinstance(vecchio_appuntamento, str):
-        try:
-            return parse_appuntamento_datetime(vecchio_appuntamento)
-        except Exception:
-            return None
+        return parse_data_ora(vecchio_appuntamento)
     return None
 
 
@@ -155,7 +156,9 @@ def build_ics(
     an initial VEVENT with STATUS:CANCELLED and SEQUENCE:1 is included for the previous
     date/time, instructing calendar applications to remove or update the old appointment.
     """
-    dt_start = info.datetime or datetime.now()
+    dt_start = info.datetime
+    if dt_start is None:
+        raise UnreadableDateError(f"data e ora dell'appuntamento non leggibili ({info.data_ora!r})")
     dt_end = dt_start + timedelta(minutes=durata_minuti)
     dt_stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
     event_uid = uid or f"prenotazione-{int(dt_start.timestamp())}@fascicolosanitario.lombardia.it"
@@ -224,7 +227,9 @@ def build_cancellation_ics(
     durata_minuti: int = 30,
 ) -> str:
     """Generate a dedicated RFC 5545/5546 cancellation iCalendar text (METHOD:CANCEL)."""
-    old_dt = _parse_old_dt(old_dt_or_info) or datetime.now()
+    old_dt = _parse_old_dt(old_dt_or_info)
+    if old_dt is None:
+        raise UnreadableDateError("data e ora dell'appuntamento da annullare non leggibili")
     new_dt = _parse_old_dt(nuova_data) if nuova_data else None
     dt_end = old_dt + timedelta(minutes=durata_minuti)
     dt_stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")

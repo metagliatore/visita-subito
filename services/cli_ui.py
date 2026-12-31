@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from services.appuntamento import appuntamento_to_info
-from services.calendar import build_ics, write_ics
+from services.calendar import UnreadableDateError, build_ics, write_ics
 from services.sound import play_alert_sound
 
 log = logging.getLogger(__name__)
@@ -569,13 +569,19 @@ class CliUI:
         dest_dir = Path("data/calendario")
         dest_dir.mkdir(parents=True, exist_ok=True)
 
+        def _esporta(a: dict):
+            try:
+                return write_ics(appuntamento_to_info(a), dest_dir)
+            except UnreadableDateError:
+                print(
+                    f"[!] Evento non creato per {a.get('prestazione') or 'appuntamento'}: "
+                    "data e orario non leggibili. Aggiungilo a mano al calendario."
+                )
+                return None
+
         if not arg or arg.lower() in ("all", "tutti", "*"):
             print(f"Esportazione di {len(apps)} appuntamento/i in formato .ics...")
-            saved = []
-            for a in apps:
-                info = appuntamento_to_info(a)
-                out_path = write_ics(info, dest_dir)
-                saved.append(out_path)
+            saved = [path for path in (_esporta(a) for a in apps) if path]
             print(f"✅ Generati {len(saved)} file calendario in: {dest_dir.resolve()}")
             for p in saved:
                 print(f"  - {p.name}")
@@ -584,10 +590,9 @@ class CliUI:
         idx = safe_int(arg)
         if idx is not None:
             if 1 <= idx <= len(apps):
-                a = apps[idx - 1]
-                info = appuntamento_to_info(a)
-                out_path = write_ics(info, dest_dir)
-                print(f"✅ File calendario generato con successo:\n   {out_path.resolve()}\n")
+                out_path = _esporta(apps[idx - 1])
+                if out_path:
+                    print(f"✅ File calendario generato con successo:\n   {out_path.resolve()}\n")
                 return
 
         print(f"[!] Parametro non valido: '{arg}'. Inserisci un indice tra 1 e {len(apps)} oppure 'all'.")

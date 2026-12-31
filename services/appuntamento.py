@@ -11,9 +11,23 @@ Extracted to (a) send via Telegram and (b) generate .ics calendar event.
 """
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+
+_DATA_ORA = re.compile(r"(\d{2}/\d{2}/\d{4})(?:\s|-|alle|ore)*(\d{1,2}:\d{2})(?!\d)", re.I)
+
+
+def parse_data_ora(value: str) -> datetime | None:
+    """Return the appointment datetime only when a valid date AND time are stated."""
+    m = _DATA_ORA.search(html.unescape(value or ""))
+    if not m:
+        return None
+    try:
+        return datetime.strptime(f"{m.group(1)} {m.group(2)}", "%d/%m/%Y %H:%M")
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -28,10 +42,7 @@ class AppuntamentoInfo:
 
     @property
     def datetime(self) -> datetime | None:
-        m = re.search(r"(\d{2}/\d{2}/\d{4})\s*(?:-|\s|ore)*\s*(\d{2}:\d{2})", self.data_ora or "")
-        if not m:
-            return None
-        return datetime.strptime(f"{m.group(1)} {m.group(2)}", "%d/%m/%Y %H:%M")
+        return parse_data_ora(self.data_ora)
 
 
 def _clean(s: str) -> str:

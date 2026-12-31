@@ -1,6 +1,7 @@
+import asyncio
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from services.appuntamento import AppuntamentoInfo
@@ -233,6 +234,140 @@ def test_only_confirmed_event_has_default_reminders():
         for trigger in ("TRIGGER:-P1D", "TRIGGER:-PT2H")
     ]
     assert lines[-4:] == ["END:VALARM", "END:VEVENT", "END:VCALENDAR", ""]
+
+
+def _telegram_bot():
+    from services.telegram_bot import TelegramBot
+
+    bot = TelegramBot.__new__(TelegramBot)
+    bot.chat_ids = ["12345"]
+    bot._wizard = {}
+    return bot
+
+
+@pytest.mark.parametrize("value", ["", "data non disponibile", "10/11/2026"])
+def test_calendar_event_is_not_invented_without_date_and_time(value):
+    with pytest.raises(ValueError):
+        build_ics(AppuntamentoInfo(data_ora=value, prestazione="VISITA"))
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("10/11/2026 - 09:30", datetime(2026, 11, 10, 9, 30)),
+        ("10/11/2026 09:30", datetime(2026, 11, 10, 9, 30)),
+        ("10/11/2026&nbsp;-&nbsp;09:30", datetime(2026, 11, 10, 9, 30)),
+        ("10/11/2026 alle ore 9:30", datetime(2026, 11, 10, 9, 30)),
+        ("", None),
+        ("10/11/2026", None),
+        ("31/02/2026 - 09:30", None),
+        ("10/11/2026 - 25:00", None),
+    ],
+)
+def test_appointment_date_needs_a_valid_date_and_time(value, expected):
+    assert AppuntamentoInfo(data_ora=value).datetime == expected
+
+
+def test_no_cancellation_is_invented_for_an_old_appointment_without_time():
+    new = AppuntamentoInfo(data_ora="10/11/2026 - 09:30", prestazione="VISITA")
+
+    ics = build_ics(new, vecchio_appuntamento="28/12/2026")
+
+    assert ics.count("BEGIN:VEVENT") == 1
+    assert "STATUS:CANCELLED" not in ics
+
+
+def test_cancellation_file_is_not_invented_without_a_date():
+    with pytest.raises(ValueError):
+        build_cancellation_ics("data non disponibile")
+
+
+def test_reschedule_asks_to_delete_an_old_event_it_cannot_cancel():
+    from flows.reschedule import RescheduleFlow
+    from services.matcher import Slot
+
+    store = MagicMock()
+    store.get_prenotazione.return_value = {}
+    flow = RescheduleFlow(
+        {"id": "r", "ricetta": "VISITA", "data_attuale": "28/12/2099"},
+        MagicMock(), MagicMock(), MagicMock(), store,
+    )
+    info = AppuntamentoInfo(data_ora="10/11/2099 - 09:30", prestazione="VISITA")
+
+    flow._invia_riepilogo_dopo_modifica(Slot(datetime=datetime(2099, 11, 10, 9, 30)), info=info)
+
+    caption = flow.bot.send_file.call_args.kwargs["caption"]
+    assert "28/12/2099" in caption
+    assert "richiesta cancellazione" not in caption
+    assert "eliminalo manualmente" in caption
+
+
+UNDATED = {"prestazione": "VISITA <SENZA> DATA", "data_ora": ""}
+DATED = {"prestazione": "VISITA CON DATA", "data_ora": "10/11/2099 - 09:30"}
+
+
+@pytest.mark.parametrize(
+    ("appointments", "buttons", "warned"),
+    [
+        ([DATED], ["app:ics:0"], False),
+        ([UNDATED], [], True),
+        ([UNDATED, DATED], ["app:ics:1", "app:ics:all"], True),
+    ],
+)
+def test_calendar_buttons_only_for_readable_dates(appointments, buttons, warned):
+    bot = _telegram_bot()
+    bot._appuntamenti_cache = {}
+    bot._risveglia_se_needed = MagicMock(return_value=False)
+    bot.controller = MagicMock(login_in_corso=False)
+    bot.controller.get_appuntamenti.return_value = appointments
+    update = MagicMock()
+    update.effective_chat.id = 12345
+    update.message.reply_text = AsyncMock()
+
+    asyncio.run(bot._h_appuntamenti(update, MagicMock()))
+
+    text, markup = update.message.reply_text.call_args[0][0], update.message.reply_text.call_args[1]["reply_markup"]
+    rows = markup.inline_keyboard if markup else []
+    assert [row[0].callback_data for row in rows] == buttons
+    assert ("evento calendario non disponibile" in text) is warned
+
+
+def test_calendar_request_explains_skipped_appointments_and_sends_the_others():
+    bot = _telegram_bot()
+    bot.controller = MagicMock()
+    bot._appuntamenti_cache = {12345: [UNDATED, DATED]}
+    update = MagicMock()
+    update.effective_chat.id = 12345
+    query = update.callback_query
+    query.data = "app:ics:all"
+    query.answer = AsyncMock()
+    query.message.reply_text = AsyncMock()
+    query.message.reply_document = AsyncMock()
+
+    asyncio.run(bot._h_callback(update, MagicMock()))
+
+    query.message.reply_document.assert_awaited_once()
+    warning = query.message.reply_text.call_args[0][0]
+    assert "VISITA <SENZA> DATA" in warning
+    assert "a mano" in warning
+    assert "ValueError" not in warning and "('')" not in warning
+
+
+def test_cli_ics_skips_unreadable_appointment_and_keeps_the_others(capsys):
+    from services.cli_ui import CliUI
+
+    ui = CliUI()
+    ui.controller = MagicMock()
+    ui._appuntamenti_cache = [
+        {"prestazione": "SENZA DATA", "data_ora": ""},
+        {"prestazione": "CON DATA", "data_ora": "10/11/2026 - 09:30"},
+    ]
+
+    ui._cmd_ics("all")
+
+    out = capsys.readouterr().out
+    assert "SENZA DATA" in out
+    assert "Generati 1 file" in out
 
 
 def test_write_ics(tmp_path):

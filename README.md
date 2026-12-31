@@ -463,7 +463,7 @@ Una volta avviato, tutte le operazioni si gestiscono comodamente dalla chat con 
 | `/screenshot` | **Screenshot su richiesta**: cattura uno screenshot prioritario del portale regionale e lo invia direttamente su Telegram (senza interrompere i controlli o i flussi in corso). |
 | `/poll` | Forza un giro di verifica immediato delle disponibilità senza attendere l'intervallo schedulato. |
 | `/ricette` | Mostra le ricette dematerializzate più recenti presenti sul fascicolo (con stato e pulsante per scaricare il PDF promemoria). |
-| `/appuntamenti` | Mostra l'elenco degli appuntamenti già prenotati con data, struttura sanitaria, indirizzo e link rapido a Google Maps. Permette anche di generare l'evento calendario (`.ics`) di uno o di tutti gli appuntamenti. |
+| `/appuntamenti` | Mostra l'elenco degli appuntamenti già prenotati con data, struttura sanitaria, indirizzo e link rapido a Google Maps. Permette anche di generare l'evento calendario (`.ics`) di uno o di tutti gli appuntamenti. Se il portale non riporta data e orario leggibili, per quell'appuntamento l'evento non viene proposto. |
 | `/version` | Mostra la versione attualmente installata e controlla se ci sono nuove release su GitHub. |
 | `/help` | Elenco di riepilogo di tutti i comandi disponibili. |
 

@@ -1297,11 +1297,16 @@ class TelegramBot:
         if not appuntamenti:
             await update.message.reply_text("Nessun appuntamento trovato.")
             return
+        from services.appuntamento import appuntamento_to_info
+
+        readable = {i for i, a in enumerate(appuntamenti) if appuntamento_to_info(a).datetime}
         lines = [f"📋 {len(appuntamenti)} appuntamenti trovati:"]
         for i, a in enumerate(appuntamenti):
             lines.append(f"\n{i + 1}) {self._esc(a.get('prestazione',''))}")
             if a.get("data_ora"):
                 lines.append(f"   🗓 {self._esc(a.get('data_ora',''))}")
+            if i not in readable:
+                lines.append("   ⚠️ Data o orario non leggibili: evento calendario non disponibile.")
             azienda = a.get("azienda","").strip()
             presi = a.get("presentarsi_in","").strip()
             indirizzo = a.get("indirizzo","").strip()
@@ -1339,9 +1344,12 @@ class TelegramBot:
 
         kb = []
         if len(appuntamenti) == 1:
-            kb.append([InlineKeyboardButton("📅 Genera evento calendario", callback_data="app:ics:0")])
-        elif len(appuntamenti) > 1:
+            if readable:
+                kb.append([InlineKeyboardButton("📅 Genera evento calendario", callback_data="app:ics:0")])
+        elif readable:
             for i, a in enumerate(appuntamenti):
+                if i not in readable:
+                    continue
                 data_lbl = ""
                 if a.get("data_ora"):
                     import re as _re
@@ -1815,7 +1823,7 @@ class TelegramBot:
 
         from pathlib import Path
         from services.appuntamento import appuntamento_to_info
-        from services.calendar import IPHONE_HINT, write_ics
+        from services.calendar import IPHONE_HINT, UnreadableDateError, write_ics
 
         target_items = []
         if arg == "all":
@@ -1872,6 +1880,12 @@ class TelegramBot:
                         )
                 else:
                     await q.message.reply_text(f"{caption}\n(File generato in: {ics_path})")
+            except UnreadableDateError as e:
+                log.warning("ICS non generato per appuntamento %s: %s", idx, e)
+                await q.message.reply_text(
+                    f"⚠️ Evento non creato per {app.get('prestazione') or f'appuntamento #{idx + 1}'}: "
+                    "il portale non riporta data e orario leggibili. Aggiungilo a mano al calendario."
+                )
             except Exception as e:
                 log.exception("Errore generazione ICS per appuntamento %s: %s", idx, e)
                 await q.message.reply_text(f"⚠️ Errore durante la creazione del file ICS per l'appuntamento #{idx + 1}: {e}")
