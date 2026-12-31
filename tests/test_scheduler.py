@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 import pytest
 
+from services.operating_hours import OperatingHours
 from services.scheduler import Controller
 
 
@@ -380,6 +381,292 @@ def test_ensure_session_force_login_and_reset_blocchi():
     assert ctrl.login_bloccato is False
     assert ctrl.login_retries == 0
     ctrl._avvia_login.assert_called_once()
+
+
+def test_automatic_login_stops_if_window_closes():
+    ctrl = MagicMock()
+    ctrl.login_bloccato = False
+    ctrl.sess.is_expired.return_value = True
+    ctrl._in_operating_hours.side_effect = [True, False]
+
+    assert Controller.ensure_session(ctrl, automatic=True) is None
+    ctrl._avvia_login.assert_not_called()
+
+
+def test_automatic_poll_is_blocked_outside_hours_but_manual_is_allowed():
+    ctrl = MagicMock()
+    ctrl._in_operating_hours.return_value = False
+    ctrl._flows = []
+    ctrl.sess.is_expired.return_value = False
+    ctrl.sess.session_valid = True
+    ctrl.sess.is_autenticato.return_value = True
+
+    Controller._run_poll(ctrl)
+    ctrl.sess.is_expired.assert_not_called()
+    Controller._run_poll(ctrl, manual=True)
+    ctrl.sess.is_expired.assert_called_once()
+
+
+def test_automatic_poll_stops_between_flows_when_window_closes():
+    ctrl = MagicMock()
+    ctrl.cfg.settings = {}
+    ctrl._in_operating_hours.side_effect = [True, True, False]
+    ctrl.sess.is_expired.return_value = False
+    ctrl.sess.session_valid = True
+    ctrl.sess.is_autenticato.return_value = True
+    ctrl._force.is_set.return_value = False
+    ctrl.store.get_monitors.return_value = []
+    ctrl.store.is_disabled.return_value = False
+    first, second = MagicMock(), MagicMock()
+    ctrl._flows = [first, second]
+
+    Controller._run_poll(ctrl)
+
+    first.poll_once.assert_called_once_with(manual=False)
+    second.poll_once.assert_not_called()
+
+
+def test_keep_alive_is_blocked_outside_hours():
+    ctrl = MagicMock()
+    ctrl.cfg.settings = {}
+    ctrl._stop.wait.side_effect = [False, True]
+    ctrl._in_operating_hours.return_value = False
+
+    Controller._keep_alive_loop(ctrl)
+
+    ctrl.sess.keep_alive.assert_not_called()
+
+
+def test_keep_alive_rechecks_hours_after_acquiring_browser():
+    ctrl = MagicMock()
+    ctrl.cfg.settings = {}
+    ctrl._stop.wait.side_effect = [False, True]
+    ctrl._in_operating_hours.side_effect = [True, False]
+
+    Controller._keep_alive_loop(ctrl)
+
+    ctrl._browser_lock.acquire.assert_called_once()
+    ctrl.sess.keep_alive.assert_not_called()
+    ctrl._browser_lock.release.assert_called_once()
+
+
+def test_poll_loop_resumes_at_opening_and_allows_manual_poll(monkeypatch):
+    import threading
+
+    monkeypatch.setenv("POLL_INTERVAL_SECONDS", "3600")
+    ctrl = Controller.__new__(Controller)
+    ctrl.cfg = MagicMock()
+    ctrl.cfg.settings = {}
+    ctrl._stop = threading.Event()
+    ctrl._force = threading.Event()
+    ctrl.paused = False
+    in_hours = threading.Event()
+    called = threading.Event()
+    ctrl._in_operating_hours = in_hours.is_set
+    ctrl._run_poll = MagicMock(side_effect=lambda **kwargs: called.set())
+
+    thread = threading.Thread(target=ctrl._poll_loop)
+    thread.start()
+    try:
+        assert not called.wait(0.2)
+        ctrl.force_poll()
+        assert called.wait(2)
+        ctrl._run_poll.assert_called_once_with(manual=True)
+        called.clear()
+        in_hours.set()
+        assert called.wait(3)
+        assert ctrl._run_poll.call_args_list[-1].kwargs == {"manual": False}
+    finally:
+        ctrl._stop.set()
+        ctrl._force.set()
+        thread.join(timeout=3)
+    assert not thread.is_alive()
+
+
+def _drive_poll_loop(monkeypatch, ticks, *, start_open, paused=False):
+    """Run _poll_loop synchronously with a fake clock and a 60 s interval.
+
+    Each tick is (clock_seconds, window_open, action). Returns the clock value
+    and the manual flag of every check that was executed.
+    """
+    import threading
+    from types import SimpleNamespace
+
+    state = {"now": 0, "open": start_open}
+    checks = []
+    pending = list(ticks)
+    ctrl = Controller.__new__(Controller)
+
+    class ScriptedEvent(threading.Event):
+        def wait(self, timeout=None):
+            if not pending:
+                ctrl._stop.set()
+                return True
+            state["now"], state["open"], action = pending.pop(0)
+            if action:
+                action(ctrl)
+            return self.is_set()
+
+    monkeypatch.setenv("POLL_INTERVAL_SECONDS", "60")
+    monkeypatch.setattr(
+        "services.scheduler.time",
+        SimpleNamespace(monotonic=lambda: state["now"], time=lambda: state["now"]),
+    )
+    ctrl.cfg = MagicMock()
+    ctrl.cfg.settings = {}
+    ctrl.store = MagicMock()
+    ctrl._stop = threading.Event()
+    ctrl._force = ScriptedEvent()
+    ctrl.paused = paused
+    ctrl._in_operating_hours = lambda: state["open"]
+    ctrl._run_poll = lambda manual: checks.append((state["now"], manual))
+
+    ctrl._poll_loop()
+    return checks
+
+
+@pytest.mark.parametrize(("start_open", "expected"), [(True, [(1, False)]), (False, [])])
+def test_poll_loop_startup_check_depends_on_window(monkeypatch, start_open, expected):
+    checks = _drive_poll_loop(monkeypatch, [(1, start_open, None)], start_open=start_open)
+    assert checks == expected
+
+
+def test_poll_loop_respects_interval_inside_window(monkeypatch):
+    ticks = [(1, True, None), (60, True, None), (61, True, None)]
+    checks = _drive_poll_loop(monkeypatch, ticks, start_open=True)
+    assert checks == [(1, False), (61, False)]
+
+
+def test_poll_loop_stops_at_closing_and_resumes_at_every_opening(monkeypatch):
+    ticks = [
+        (1, True, None),
+        (100, False, None),
+        (500, False, None),
+        (501, True, None),
+        (502, True, None),
+        (600, False, None),
+        (900, True, None),
+    ]
+    checks = _drive_poll_loop(monkeypatch, ticks, start_open=True)
+    assert checks == [(1, False), (501, False), (900, False)]
+
+
+def test_resume_outside_window_waits_for_opening(monkeypatch):
+    ticks = [(1, False, Controller.resume), (2, True, None)]
+    checks = _drive_poll_loop(monkeypatch, ticks, start_open=False, paused=True)
+    assert checks == [(2, False)]
+
+
+def test_poll_loop_does_not_resume_paused_monitor_at_opening(monkeypatch):
+    ticks = [(1, False, None), (2, True, None), (200, True, None)]
+    checks = _drive_poll_loop(monkeypatch, ticks, start_open=False, paused=True)
+    assert checks == []
+
+
+@pytest.mark.parametrize("force_login", [False, True])
+def test_automatic_session_does_not_touch_browser_outside_hours(force_login):
+    ctrl = MagicMock()
+    ctrl.login_bloccato = False
+    ctrl._in_operating_hours.return_value = False
+
+    assert Controller.ensure_session(ctrl, force_login=force_login, automatic=True) is None
+    ctrl.browser.start.assert_not_called()
+    ctrl._avvia_login.assert_not_called()
+
+
+@pytest.mark.parametrize(("automatic", "in_hours"), [(True, True), (False, False)])
+def test_login_allowed_inside_hours_or_on_manual_request(automatic, in_hours):
+    ctrl = MagicMock()
+    ctrl.login_bloccato = False
+    ctrl._in_operating_hours.return_value = in_hours
+    ctrl._avvia_login.return_value = True
+
+    res = Controller.ensure_session(ctrl, force_login=True, automatic=automatic)
+
+    assert res == ctrl.browser.driver
+    ctrl._avvia_login.assert_called_once()
+
+
+@pytest.mark.parametrize(("open_after_error", "logins"), [(True, 1), (False, 0)])
+def test_login_retry_after_browser_error_respects_window(open_after_error, logins):
+    ctrl = MagicMock()
+    ctrl.login_bloccato = False
+    ctrl.browser.start.side_effect = RuntimeError("browser crashed")
+    ctrl._in_operating_hours.side_effect = [True, open_after_error]
+
+    Controller.ensure_session(ctrl, automatic=True)
+
+    assert ctrl._avvia_login.call_count == logins
+
+
+def test_automatic_poll_requests_an_automatic_session():
+    ctrl = MagicMock()
+    ctrl.cfg.settings = {}
+    ctrl._in_operating_hours.return_value = True
+    ctrl.sess.is_expired.return_value = True
+    ctrl.ensure_session.return_value = None
+
+    Controller._run_poll(ctrl)
+
+    ctrl.ensure_session.assert_called_once_with(automatic=True)
+
+
+def test_keep_alive_runs_inside_hours():
+    ctrl = MagicMock()
+    ctrl.cfg.settings = {}
+    ctrl._stop.wait.side_effect = [False, True]
+    ctrl._in_operating_hours.return_value = True
+    ctrl.sess.session_valid = True
+
+    Controller._keep_alive_loop(ctrl)
+
+    ctrl.sess.keep_alive.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("active", "paused", "shown", "hidden"),
+    [
+        (False, False, "fuori orario (08:00–23:00, Europe/Rome)", "IN PAUSA"),
+        (False, True, "IN PAUSA", "fuori orario"),
+        (True, False, "Prossimo controllo", "fuori orario"),
+    ],
+)
+def test_status_text_reports_operating_window(monkeypatch, active, paused, shown, hidden):
+    monkeypatch.setenv("BOT_ACTIVE_START", "08:00")
+    monkeypatch.setenv("BOT_ACTIVE_END", "23:00")
+    monkeypatch.delenv("BOT_TIMEZONE", raising=False)
+    ctrl = MagicMock()
+    ctrl.operating_hours = OperatingHours.from_env()
+    ctrl.cfg.settings = {}
+    ctrl._flows = []
+    ctrl.paused = paused
+    ctrl.polling_in_corso = False
+    ctrl._next_poll_time = 0
+    monkeypatch.setattr(OperatingHours, "is_active", lambda self, now=None: active)
+
+    text = Controller.status_text(ctrl)
+
+    assert shown in text
+    assert hidden not in text
+
+
+@pytest.mark.parametrize("window_open", [True, False, None])
+def test_in_operating_hours_follows_configuration(window_open):
+    ctrl = MagicMock()
+    if window_open is None:
+        ctrl.operating_hours = None
+    else:
+        ctrl.operating_hours.is_active.return_value = window_open
+
+    assert Controller._in_operating_hours(ctrl) is (window_open is not False)
+
+
+def test_controller_rejects_incomplete_window_at_startup(monkeypatch):
+    monkeypatch.setenv("BOT_ACTIVE_START", "08:00")
+    monkeypatch.delenv("BOT_ACTIVE_END", raising=False)
+
+    with pytest.raises(ValueError, match="BOT_ACTIVE_END"):
+        Controller(MagicMock(), MagicMock())
 
 
 def test_risveglia_sets_poll_manual():

@@ -222,6 +222,9 @@ SPID_OTP_MODE=notifica
 
 # Scheduler & timeouts
 POLL_INTERVAL_SECONDS=300
+BOT_ACTIVE_START=
+BOT_ACTIVE_END=
+BOT_TIMEZONE=Europe/Rome
 MAX_LOGIN_RETRIES=3
 APPROVAL_TIMEOUT_SECONDS=600
 
@@ -241,6 +244,22 @@ DEBUG_DUMP_DIR=data/debug
 CHECK_UPDATES=true
 TG_STARTUP_NOTIFICATION=true
 ```
+
+#### Orari di funzionamento
+
+Se il bot gira su un server acceso 24 ore su 24, puoi limitare ricerche, login
+automatici e keep-alive della sessione a una fascia giornaliera, impostando ad
+esempio `BOT_ACTIVE_START=08:00` e `BOT_ACTIVE_END=23:00`. L'orario di fine è
+escluso e sono ammesse fasce a cavallo della mezzanotte, come `22:00`–`07:00`.
+I due valori vanno impostati insieme e devono essere diversi. Se lasciati vuoti,
+il bot è sempre attivo.
+
+Il fuso orario `BOT_TIMEZONE` è `Europe/Rome` per default e tiene conto dell'ora
+legale, anche se il server è in UTC. I comandi manuali restano disponibili fuori
+fascia. Un'operazione già in corso può terminare, ma nessun nuovo controllo
+automatico parte fino alla riapertura. Se il monitoraggio è in pausa, resta in
+pausa anche alla riapertura. Dopo una modifica, riavvia l'applicazione o ricrea
+il container.
 
 ### 4. Avvio del container
 Avvia il container in background:

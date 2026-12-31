@@ -18,6 +18,7 @@ from flows.base import Flow
 from flows.new_booking import NewBookingFlow
 from flows.reschedule import RescheduleFlow
 from services.approval import ApprovalQueue
+from services.operating_hours import OperatingHours
 from services.ricette import apri_tab_ricette, parse_ricette
 from services.telegram_bot import TelegramBot
 from state.store import Store
@@ -49,6 +50,7 @@ def _decode_pdf_payload(raw_val) -> bytes | None:
 class Controller:
     def __init__(self, cfg: Config, bot):
         self.cfg = cfg
+        self.operating_hours = OperatingHours.from_env()
         self.bot = bot
         self.ui = bot
         bot.controller = self
@@ -940,6 +942,8 @@ class Controller:
         # next scheduled check
         if getattr(self, "paused", False):
             lines.append("⏱ Stato polling: ⏸️ IN PAUSA (nessun controllo automatico. Usa /resume o /pause per riattivare)")
+        elif isinstance(getattr(self, "operating_hours", None), OperatingHours) and not self.operating_hours.is_active():
+            lines.append(f"⏱ Stato polling: 🌙 fuori orario ({self.operating_hours.start:%H:%M}–{self.operating_hours.end:%H:%M}, {self.operating_hours.timezone.key})")
         elif getattr(self, "polling_in_corso", False):
             lines.append("⏱ Stato polling: 🔄 Controllo disponibilità in corso...")
         elif hasattr(self, "_next_poll_time"):
@@ -1052,7 +1056,7 @@ class Controller:
         return "\n".join(lines)
 
     # ---- session bootstrap ----
-    def ensure_session(self, force_login: bool = False, reset_blocchi: bool = False):
+    def ensure_session(self, force_login: bool = False, reset_blocchi: bool = False, automatic: bool = False):
         """Ensure an authenticated session.
 
         If cookies are insufficient or force_login=True, logs in with up to
@@ -1071,6 +1075,8 @@ class Controller:
         l_lock = getattr(self, "_login_lock", None) or threading.Lock()
         with b_lock:
             with l_lock:
+                if automatic and not self._in_operating_hours():
+                    return None
                 if self.login_bloccato:
                     return None
                 try:
@@ -1112,6 +1118,8 @@ class Controller:
                         log.info("Nessuna sessione valida salvata o cookie scaduti o force_login -> avvio login")
 
                     self.sess.session_valid = False
+                    if automatic and not self._in_operating_hours():
+                        return None
                     if self._avvia_login():
                         self.login_retries = 0
                         self.sess.session_valid = True
@@ -1125,6 +1133,8 @@ class Controller:
                     self.sess.session_valid = False
                     if hasattr(self.browser, "is_alive") and not self.browser.is_alive():
                         self.browser.stop()
+                    if automatic and not self._in_operating_hours():
+                        return None
                     if self._avvia_login():
                         self.login_retries = 0
                         self.sess.session_valid = True
@@ -1232,10 +1242,13 @@ class Controller:
             return False
 
     # ---- keep-alive loop ----
+    def _in_operating_hours(self) -> bool:
+        return self.operating_hours is None or self.operating_hours.is_active()
+
     def _keep_alive_loop(self):
         ka = self.cfg.settings.get("session", {}).get("keep_alive_seconds", 900)
         while not self._stop.wait(ka):
-            if not getattr(self.sess, "session_valid", False):
+            if not self._in_operating_hours() or not getattr(self.sess, "session_valid", False):
                 continue
             acquired = False
             if hasattr(self, "_browser_lock"):
@@ -1244,7 +1257,7 @@ class Controller:
                     log.debug("keep-alive: browser occupato, rinvio tick")
                     continue
             try:
-                if self.browser.driver is not None and self.sess.session_valid:
+                if self._in_operating_hours() and self.browser.driver is not None and self.sess.session_valid:
                     ok = self.sess.keep_alive(self.browser.driver, selectors.RICETTE["url"])
                     if not ok:
                         log.warning("Keep-alive fallito: marco sessione come non valida")
@@ -1265,28 +1278,29 @@ class Controller:
                 self.cfg.settings.get("scheduler", {}).get("poll_interval_seconds", 300)))
         log.info("Polling attivo: tick ogni %s secondi (%s)", iv, "; env POLL_INTERVAL_SECONDS" if "POLL_INTERVAL_SECONDS" in os.environ else "config")
         self._next_poll_time = time.time() + iv
+        next_poll = time.monotonic() + iv
+        was_in_hours = self._in_operating_hours()
         self._poll_manual = False
         # trigger immediate first run (bootstrap, NOT manual) only if not paused
         if not getattr(self, "paused", False):
             self._force.set()
         while not self._stop.is_set():
-            # 1s polling sleep to react promptly to /poll
-            atteso = 0.0
-            while not self._force.is_set():
-                if self._stop.is_set():
-                    return
-                time.sleep(1)
-                atteso += 1
-                if atteso >= iv:
-                    break
+            self._force.wait(1)
+            if self._stop.is_set():
+                return
+            in_hours = self._in_operating_hours()
+            opened = in_hours and not was_in_hours
+            was_in_hours = in_hours
+            if not self._force.is_set() and not opened and time.monotonic() < next_poll:
+                continue
             self._force.clear()
             manual = self._poll_manual
             self._poll_manual = False
-            if getattr(self, "paused", False) and not manual:
-                log.debug("Polling in pausa: tick automatico saltato")
-                self._next_poll_time = time.time() + iv
-                continue
-            self._run_poll(manual=manual)
+            if manual or (in_hours and not getattr(self, "paused", False)):
+                self._run_poll(manual=manual)
+            else:
+                log.debug("Polling automatico saltato: pausa o fuori orario")
+            next_poll = time.monotonic() + iv
             self._next_poll_time = time.time() + iv
 
     def _run_poll(self, manual: bool = False):
@@ -1302,6 +1316,8 @@ class Controller:
         try:
             lock = getattr(self, "_browser_lock", None) or threading.RLock()
             with lock:
+                if not manual and not self._in_operating_hours():
+                    return
                 max_idle = self.cfg.settings.get("session", {}).get("max_idle_seconds", 21600)
                 sessione_scaduta = self.sess.is_expired(max_idle)
                 driver_ok = self.browser.driver is not None and self.sess.is_autenticato(self.browser.driver)
@@ -1316,11 +1332,14 @@ class Controller:
                             return
                     else:
                         log.info("Sessione scaduta o non pronta (%s), provo ensure_session", auth_desc)
-                        if not self.ensure_session():
+                        if not self.ensure_session(automatic=True):
                             log.info("Sessione ancora non pronta, salto polling automatico")
                             return
 
                 for i, f in enumerate(list(self._flows)):
+                    if not manual and not self._in_operating_hours():
+                        log.info("Fine fascia oraria: polling automatico sospeso")
+                        break
                     # Interruption: /poll requested during cycle -> exit immediately
                     if self._force.is_set():
                         log.info("Polling interrotto a metà: /poll richiesto dall'utente")
