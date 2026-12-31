@@ -629,21 +629,10 @@ class Flow:
                 except Exception:
                     pass
 
-                page_text = ""
-                try:
-                    page_text = d.page_source.lower()
-                except Exception:
-                    pass
-
                 elapsed = int(time.time() - t_start)
 
-                # Match by booking code (if available)
-                if cod and (cod in page_text or any(cod in c.lower() for c in cards_data)):
-                    log.info("[%s] Riscontro OK: codice %s trovato tra gli appuntamenti (dopo %ds)",
-                             self.mid, cod, elapsed)
-                    return True
-
-                # Match by slot date and appointment/prescription
+                # Match by slot date, time, and appointment/prescription/code on the same card.
+                # A bare booking-code match would confirm the old card when the code is unchanged.
                 for card_txt in cards_data:
                     c_low = card_txt.lower()
                     if target_data in card_txt:
@@ -652,6 +641,10 @@ class Flow:
                         orari = [o.zfill(5) for o in re.findall(r"(?<!\d)\d{1,2}:\d{2}(?!\d)", card_txt)]
                         if orari and slot.time_str not in orari:
                             continue
+                        if cod and cod in c_low:
+                            log.info("[%s] Riscontro OK: data %s, orario %s e codice %s trovati (dopo %ds)",
+                                     self.mid, target_data, slot.time_str, cod, elapsed)
+                            return True
                         if nre and nre in c_low:
                             log.info("[%s] Riscontro OK: data %s e NRE %s trovati (dopo %ds)",
                                      self.mid, target_data, nre, elapsed)

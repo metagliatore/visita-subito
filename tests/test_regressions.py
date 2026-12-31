@@ -329,3 +329,29 @@ def test_scheduler_rebuilds_a_promoted_flow_as_reschedule_flow():
 
     assert isinstance(flows[0], RescheduleFlow)
     poll.assert_called_once_with(manual=True)
+
+
+@pytest.mark.parametrize(
+    ("cards", "page_source", "confirmed"),
+    [
+        # Old appointment with same booking code must not confirm the new slot
+        (["VISITA CARDIOLOGICA 20/03/2099 - 10:00 Codice: COD-123"], "cod-123", False),
+        (["VISITA CARDIOLOGICA 04/06/2099 - 15:00 Codice: COD-123"], "cod-123", False),
+        # Raw page_source match without a matching card must not confirm
+        ([], "<div>COD-123</div>", False),
+        # Card with matching date, time and booking code confirms
+        (["VISITA CARDIOLOGICA 04/06/2099 - 09:00 Codice: COD-123"], "cod-123", True),
+    ],
+)
+def test_booking_confirmation_with_code_still_requires_date_and_time(cards, page_source, confirmed):
+    flow = _reschedule_flow({"id": "r", "ricetta": "VISITA CARDIOLOGICA", "codice_appuntamento": "COD-123"})
+    flow._is_autenticato = MagicMock(return_value=True)
+    flow.browser.driver.execute_script.side_effect = (
+        lambda script, *args: cards if "querySelectorAll" in script else None
+    )
+    flow.browser.driver.page_source = page_source
+    slot = Slot(datetime=datetime(2099, 6, 4, 9, 0))
+    clock = iter(range(0, 1000))
+
+    with patch("flows.base.time.sleep"), patch("flows.base.time.time", lambda: next(clock)):
+        assert flow._verifica_riscontro_miei_appuntamenti(slot, codice="COD-123", timeout_s=10) is confirmed
