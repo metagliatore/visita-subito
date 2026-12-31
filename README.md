@@ -303,6 +303,53 @@ Se utilizzi **Portainer** per gestire i tuoi container Docker, è disponibile un
 
 ---
 
+## 👥 Uso Multi-Utente (Più Istanze Isolate)
+
+Per monitorare il fascicolo di più persone (es. familiari), il modo consigliato è avviare **un'istanza separata per ogni utente**. Così credenziali SPID/CIE, cookie, browser Chrome, file QR, PDF ricette, `.ics`, `state.json` e log restano completamente isolati e un eventuale errore su un profilo non blocca gli altri.
+
+> [!IMPORTANT]
+> **Un bot Telegram per istanza**: ogni istanza deve usare il proprio `TG_TOKEN` (creabile in pochi secondi con [@BotFather](https://t.me/BotFather)) oppure la modalità CLI. Condividere lo stesso token tra due istanze attive provoca errori `Conflict` su `getUpdates`.
+
+### Con Docker Compose (Consigliato)
+Usa il file [`docker-compose.multi.yml`](docker-compose.multi.yml), che avvia un container dedicato per ciascun utente con `env_file` e volumi separati (duplica un blocco per aggiungere altri utenti):
+
+```bash
+cp .env.example .env.mario
+cp .env.example .env.laura
+mkdir -p config-mario config-laura data-mario data-laura
+# Compila .env.mario e .env.laura con credenziali e TG_TOKEN distinti
+docker compose -f docker-compose.multi.yml up -d
+```
+
+Per seguire i log di un solo utente:
+```bash
+docker compose -f docker-compose.multi.yml logs -f monitor-mario
+```
+
+### Con eseguibile compilato (Windows / Linux)
+Quando l'app è compilata con PyInstaller, `.env`, `config/` e `data/` vengono risolti nella **cartella in cui si trova l'eseguibile**. Crea quindi **una cartella per persona**:
+
+```text
+visita-subito-mario/
+  prenotazioni.exe   (o ./prenotazioni su Linux)
+  .env               (credenziali e TG_TOKEN di Mario)
+  config/
+  data/
+
+visita-subito-laura/
+  prenotazioni.exe   (o ./prenotazioni su Linux)
+  .env               (credenziali e TG_TOKEN di Laura)
+  config/
+  data/
+```
+
+Avvia ciascun eseguibile dalla propria cartella (non lanciare due volte lo stesso file dalla stessa directory, altrimenti le due istanze condivideranno stato e cookie).
+
+### Da sorgente Python
+Lo stesso principio vale eseguendo `python main.py`: usa una copia/clone separata del repository per ogni utente.
+
+---
+
 ## 🛡️ Prevenzione Penali e "Malus Ticket" (3 Giorni Lavorativi)
 
 In Italia e nello specifico in **Regione Lombardia** (D.G.R. n. IX/3379 e regolamenti di gestione delle liste d'attesa delle ASST/ATS), il cittadino che non può presentarsi a un appuntamento già prenotato **ha l'obbligo di disdire o spostare la prenotazione con almeno 3 giorni lavorativi di anticipo**. 
@@ -533,6 +580,7 @@ pytest
 ├── entrypoint.sh         # Script di avvio container con server X virtuale (Xvfb)
 ├── Dockerfile            # Immagine Docker Python 3.11 con Google Chrome
 ├── docker-compose.yml    # Definizione standard del servizio containerizzato
+├── docker-compose.multi.yml # Esempio multi-utente con istanze Docker isolate
 └── docker-compose.portainer.yml # Stack ottimizzato per Portainer (variabili da UI)
 ```
 

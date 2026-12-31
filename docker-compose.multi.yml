@@ -1,0 +1,43 @@
+# Esempio per eseguire più utenti in parallelo con istanze Docker completamente isolate.
+# Ogni utente richiede:
+# - un file env dedicato (.env.mario, .env.laura) con un TG_TOKEN diverso (evita Conflict su getUpdates)
+# - volumi data e config separati
+#
+# Preparazione:
+#   cp .env.example .env.mario && cp .env.example .env.laura
+#   mkdir -p config-mario config-laura data-mario data-laura
+# Avvio:
+#   docker compose -f docker-compose.multi.yml up -d
+
+services:
+  monitor-mario:
+    build: .
+    image: visita-subito:latest
+    container_name: fascicolo-monitor-mario
+    init: true
+    env_file:
+      - .env.mario
+    environment:
+      - CHROME_BIN=/usr/bin/google-chrome
+      - PYTHONUNBUFFERED=1
+    shm_size: "2gb"
+    volumes:
+      - ./data-mario:/app/data
+      - ./config-mario:/app/config
+    restart: unless-stopped
+
+  monitor-laura:
+    build: .
+    image: visita-subito:latest
+    container_name: fascicolo-monitor-laura
+    init: true
+    env_file:
+      - .env.laura
+    environment:
+      - CHROME_BIN=/usr/bin/google-chrome
+      - PYTHONUNBUFFERED=1
+    shm_size: "2gb"
+    volumes:
+      - ./data-laura:/app/data
+      - ./config-laura:/app/config
+    restart: unless-stopped
