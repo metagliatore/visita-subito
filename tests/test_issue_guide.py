@@ -28,8 +28,9 @@ def test_format_issue_guide_default_version():
 
 
 def test_issue_templates_exist_and_valid():
-    bug_yml = Path(".github/ISSUE_TEMPLATE/bug_report.yml")
-    feature_yml = Path(".github/ISSUE_TEMPLATE/feature_request.yml")
+    templates = Path(__file__).resolve().parent.parent / ".github" / "ISSUE_TEMPLATE"
+    bug_yml = templates / "bug_report.yml"
+    feature_yml = templates / "feature_request.yml"
 
     assert bug_yml.exists(), "bug_report.yml should exist"
     assert feature_yml.exists(), "feature_request.yml should exist"

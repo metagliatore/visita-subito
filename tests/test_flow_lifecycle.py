@@ -694,7 +694,8 @@ def test_reschedule_flow_poll_once_unblocks_done_or_pending_choice():
     flow.extract_slots = MagicMock(return_value=[])
 
     # Run poll_once both automatic and manual
-    flow.poll_once(manual=False)
+    with patch("services.deadline.get_now", return_value=datetime(2026, 11, 1, 10, 0)):
+        flow.poll_once(manual=False)
 
     # Verify it was reset to idle to allow continued monitoring
     store.mark_action.assert_called_with("res-1", "idle", "riarmo monitor reschedule")

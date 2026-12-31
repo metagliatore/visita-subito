@@ -17,7 +17,7 @@ test:
       - .cache/pip
   before_script:
     - pip install --upgrade pip
-    - pip install -r requirements.txt pytest
+    - pip install -r requirements-dev.txt
   script:
     - pytest tests/ -v --no-cov
   rules:

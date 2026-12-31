@@ -1,4 +1,5 @@
 import time
+from datetime import datetime
 import pytest
 from state.store import Store
 
@@ -64,7 +65,9 @@ def test_store_dynamic_monitors(tmp_path):
     assert store.get_action("dyn-1") == "idle"
 
 
-def test_store_blacklist(tmp_path):
+def test_store_blacklist(tmp_path, monkeypatch):
+    # Blacklist entries expire one year after the prescription date
+    monkeypatch.setattr("state.store.time.time", lambda: datetime(2026, 10, 1).timestamp())
     store = Store(tmp_path / "state.json")
 
     slot_dict = {

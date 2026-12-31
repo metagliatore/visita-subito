@@ -1,5 +1,6 @@
 import asyncio
 import threading
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
@@ -1042,7 +1043,9 @@ def test_callback_mon_fascia_creates_monitor():
     q.data = "mon:fascia:pomeriggio"
     q.edit_message_text = AsyncMock()
 
-    asyncio.run(bot._h_callback(up, MagicMock()))
+    # Frozen before the reschedule deadline of the 20/12/2026 appointment
+    with patch("services.deadline.get_now", return_value=datetime(2026, 11, 1, 10, 0)):
+        asyncio.run(bot._h_callback(up, MagicMock()))
 
     mock_ctl.aggiungi_monitor.assert_called_once_with(
         "reschedule",

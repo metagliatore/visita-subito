@@ -216,14 +216,16 @@ def test_status_text_shows_reschedule_deadline(tmp_path):
     controller.store = store
 
     # Add active reschedule monitor
-    controller.aggiungi_monitor(
-        tipo="reschedule",
-        descrizione="Visita Neurologica",
-        nre="0300A123",
-        data_attuale="20/12/2026 10:00",
-    )
+    # Frozen before the reschedule deadline of the 20/12/2026 appointment
+    with patch("services.deadline.get_now", return_value=datetime(2026, 11, 9, 10, 0)):
+        controller.aggiungi_monitor(
+            tipo="reschedule",
+            descrizione="Visita Neurologica",
+            nre="0300A123",
+            data_attuale="20/12/2026 10:00",
+        )
+        status = controller.status_text()
 
-    status = controller.status_text()
     assert "Appuntamento attuale: 20/12/2026 10:00" in status
     assert "Limite disdetta/spostamento senza penale:" in status
 
