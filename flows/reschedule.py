@@ -606,11 +606,20 @@ class RescheduleFlow(Flow):
         # Store updated appointment in store
         try:
             self._set_data_attuale(f"{slot.date_str} {slot.time_str}")
+            pren_corrente = self.store.get_prenotazione(self.mid) if hasattr(self.store, "get_prenotazione") else {}
+            cod_prev = (
+                (pren_corrente.get("codice") if isinstance(pren_corrente, dict) else "")
+                or self.monitor.get("codice_appuntamento")
+                or ""
+            )
+            cod_finale = (info.codice or "").strip() or cod_prev
+            if cod_finale:
+                self.monitor["codice_appuntamento"] = cod_finale
             self.store.record_prenotazione(
-                self.mid, info.codice or "",
+                self.mid, cod_finale,
                 f"{slot.date_str} {slot.time_str}",
                 info.__dict__ if hasattr(info, "__dict__") else {},
             )
-            log.info("[%s] riprogrammazione registrata nello store (cod %s)", self.mid, info.codice)
+            log.info("[%s] riprogrammazione registrata nello store (cod %s)", self.mid, cod_finale)
         except Exception as ex:  # noqa: BLE001
             log.warning("salvataggio riprogrammazione nello store: %s", ex)

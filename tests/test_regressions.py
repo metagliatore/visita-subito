@@ -355,3 +355,33 @@ def test_booking_confirmation_with_code_still_requires_date_and_time(cards, page
 
     with patch("flows.base.time.sleep"), patch("flows.base.time.time", lambda: next(clock)):
         assert flow._verifica_riscontro_miei_appuntamenti(slot, codice="COD-123", timeout_s=10) is confirmed
+
+
+def test_reschedule_keeps_previous_code_when_new_code_is_empty(tmp_path):
+    store = Store(tmp_path / "state.json")
+    store.record_prenotazione("r", "COD-OLD", "20/03/2099 10:00")
+    flow = _reschedule_flow(
+        {"id": "r", "type": "reschedule", "ricetta": "VISITA", "codice_appuntamento": "COD-OLD", "data_attuale": "20/03/2099 10:00"},
+        store,
+    )
+    info = AppuntamentoInfo(data_ora="10/01/2099 - 09:00", prestazione="VISITA", codice="")
+
+    flow._invia_riepilogo_dopo_modifica(Slot(datetime=datetime(2099, 1, 10, 9, 0)), info=info)
+
+    assert store.get_prenotazione("r")["codice"] == "COD-OLD"
+    assert flow.monitor["codice_appuntamento"] == "COD-OLD"
+
+
+def test_reschedule_updates_monitor_code_when_portal_returns_new_code(tmp_path):
+    store = Store(tmp_path / "state.json")
+    store.record_prenotazione("r", "COD-OLD", "20/03/2099 10:00")
+    flow = _reschedule_flow(
+        {"id": "r", "type": "reschedule", "ricetta": "VISITA", "codice_appuntamento": "COD-OLD", "data_attuale": "20/03/2099 10:00"},
+        store,
+    )
+    info = AppuntamentoInfo(data_ora="10/01/2099 - 09:00", prestazione="VISITA", codice="COD-NEW")
+
+    flow._invia_riepilogo_dopo_modifica(Slot(datetime=datetime(2099, 1, 10, 9, 0)), info=info)
+
+    assert store.get_prenotazione("r")["codice"] == "COD-NEW"
+    assert flow.monitor["codice_appuntamento"] == "COD-NEW"
