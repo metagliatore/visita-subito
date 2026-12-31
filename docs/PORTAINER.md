@@ -79,6 +79,9 @@ CIE_PASSWORD=
 
 # --- Polling & Scheduler ---
 POLL_INTERVAL_SECONDS=300
+BOT_ACTIVE_START=
+BOT_ACTIVE_END=
+BOT_TIMEZONE=Europe/Rome
 MAX_LOGIN_RETRIES=3
 APPROVAL_TIMEOUT_SECONDS=600
 RESCHEDULE_WAIT_TIMEOUT=30
@@ -109,6 +112,9 @@ HOME_COORDINATES=
 | `CIE_USERNAME` | No | `""` | Numero CIE o Codice Fiscale per accesso CIE Livello 2. |
 | `CIE_PASSWORD` | No | `""` | Password della CIE per accesso Livello 2. |
 | `POLL_INTERVAL_SECONDS` | No | `300` | Intervallo in secondi tra un controllo e l'altro (es. `300` = 5 minuti). |
+| `BOT_ACTIVE_START` | No | `""` | Inizio della fascia giornaliera delle attività automatiche, formato `HH:MM`. |
+| `BOT_ACTIVE_END` | No | `""` | Fine della fascia (esclusa), formato `HH:MM`. Inizio e fine vanno impostati insieme; se vuoti il bot è attivo 24 ore su 24. |
+| `BOT_TIMEZONE` | No | `Europe/Rome` | Fuso orario IANA usato per la fascia, indipendente da quello del server. |
 | `APPROVAL_TIMEOUT_SECONDS` | No | `600` | Secondi di attesa per la conferma dell'utente su Telegram prima che lo slot scada. |
 | `RESCHEDULE_WAIT_TIMEOUT` | No | `30` | Timeout massimo in secondi per il caricamento della lista appuntamenti in riprogrammazione. |
 | `RESCHEDULE_MIN_WORKING_DAYS` | No | `3` | Giorni lavorativi minimi di preavviso per riprogrammare (esclusi sabati, domeniche e festivi nazionali). Se mancano meno di X giorni lavorativi, il monitor si arresta automaticamente per prevenire l'addebito del malus ticket. `0` per disattivare. |

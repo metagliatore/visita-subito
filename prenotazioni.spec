@@ -11,6 +11,7 @@ datas = [
     ('.env.example', '.'),
 ]
 datas += collect_data_files('selenium')
+datas += collect_data_files('tzdata')
 
 # Required modules and dependencies
 hiddenimports = [
@@ -53,6 +54,7 @@ hiddenimports = [
     'services.deadline',
     'services.donation',
     'services.matcher',
+    'services.operating_hours',
     'services.ricette',
     'services.scheduler',
     'services.sound',
@@ -64,6 +66,7 @@ hiddenimports = [
 
 hiddenimports += collect_submodules('telegram')
 hiddenimports += collect_submodules('selenium')
+hiddenimports += collect_submodules('tzdata')
 
 a = Analysis(
     ['main.py'],
